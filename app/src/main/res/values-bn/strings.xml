@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">আই অ্যাম ফোকাসড</string>
+    <string name="tab_focus">ফোকাস</string>
+    <string name="tab_schedule">রুটিন</string>
+    <string name="tab_stats">পরিসংখ্যান</string>
+    <string name="start_focus_lock">ফোকাস লক শুরু করুন</string>
+    <string name="emergency_call">জরুরি কল</string>
+    <string name="calculator">ক্যালকুলেটর</string>
+    <string name="ambient_sound">শব্দ</string>
+    <string name="channel_lock_name">চলমান ফোকাস লক</string>
+    <string name="channel_lock_desc">ফোন লক চলাকালীন বাকি সময় দেখায়।</string>
+    <string name="channel_slot_name">নির্ধারিত পড়ার সময়</string>
+    <string name="channel_slot_desc">নির্ধারিত পড়ার স্লটের নোটিফিকেশন।</string>
+</resources>
+

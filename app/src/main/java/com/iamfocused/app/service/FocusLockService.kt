@@ -1,0 +1,525 @@
+package com.iamfocused.app.service
+
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.AudioManager
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
+import android.telecom.TelecomManager
+import androidx.core.app.NotificationCompat
+import com.iamfocused.app.FocusedApp
+import com.iamfocused.app.R
+import com.iamfocused.app.data.local.prefs.DeviceLockStateStore
+import com.iamfocused.app.domain.model.StrictnessLevel
+import com.iamfocused.app.ui.lockscreen.LockOverlayActivity
+import com.iamfocused.app.util.PermissionHelper
+import com.iamfocused.app.widget.FocusWidgetProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+class FocusLockService : Service() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var timerJob: Job? = null
+    private var guardJob: Job? = null
+    private var lastOverlayLaunchMs: Long = 0L
+    private lateinit var windowOverlay: LockWindowOverlay
+
+    @Volatile
+    private var activeEndAtMs: Long = 0L
+
+    @Volatile
+    private var activeEndElapsedMs: Long = 0L
+
+    @Volatile
+    private var dialerGraceUntilElapsedMs: Long = 0L
+
+    @Volatile
+    private var activeSubjectLabel: String = "Study Focus"
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        isRunning = true
+        windowOverlay = LockWindowOverlay(this)
+        createNotificationChannels(this)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_START_LOCK -> {
+                val subjectId = intent.getLongExtra(EXTRA_SUBJECT_ID, 1L)
+                val slotId = intent.getLongExtra(EXTRA_SLOT_ID, -1L).takeIf { it > 0L }
+                val durationSeconds = intent.getLongExtra(EXTRA_DURATION_SEC, 3600L).coerceAtLeast(6L)
+                val strictnessName = intent.getStringExtra(EXTRA_STRICTNESS) ?: StrictnessLevel.STRICT.name
+                val strictness = StrictnessLevel.entries.find { it.name == strictnessName }
+                    ?: StrictnessLevel.STRICT
+                val enableDnd = intent.getBooleanExtra(EXTRA_ENABLE_DND, true)
+
+                startNewLockSession(subjectId, slotId, durationSeconds, strictness, enableDnd)
+            }
+
+            ACTION_RESUME_LOCK -> {
+                resumeExistingLock()
+            }
+
+            ACTION_REASSERT_LOCK -> {
+                if (activeEndElapsedMs > SystemClock.elapsedRealtime() && !isPhoneCallActive()) {
+                    windowOverlay.show(activeSubjectLabel) { launchLockActivity() }
+                    launchLockActivity()
+                }
+            }
+
+            ACTION_LOCK_SCREEN_VISIBLE -> {
+                dialerGraceUntilElapsedMs = 0L
+                windowOverlay.hide()
+            }
+
+            ACTION_GRANT_DIALER_GRACE -> {
+                dialerGraceUntilElapsedMs = SystemClock.elapsedRealtime() + DIALER_GRACE_MS
+            }
+
+            ACTION_STOP_EARLY -> {
+                stopLockSession(completedNaturally = false)
+            }
+
+            null -> {
+                resumeExistingLock()
+            }
+        }
+        return START_STICKY
+    }
+
+    private fun startNewLockSession(
+        subjectId: Long,
+        slotId: Long?,
+        durationSeconds: Long,
+        strictness: StrictnessLevel,
+        enableDnd: Boolean
+    ) {
+        val repo = (application as FocusedApp).container.repository
+        serviceScope.launch {
+            val prevDnd = if (enableDnd) applyFocusDnd() else -1
+            val state = repo.startLockSession(
+                subjectId = subjectId,
+                slotId = slotId,
+                durationSeconds = durationSeconds,
+                strictness = strictness,
+                previousDndFilter = prevDnd
+            )
+            val remainingMs = (state.endAtMs - System.currentTimeMillis()).coerceAtLeast(0L)
+            activeEndAtMs = state.endAtMs
+            activeEndElapsedMs = SystemClock.elapsedRealtime() + remainingMs
+            activeSubjectLabel = state.subjectNameEn
+            LockWatchdogScheduler.scheduleNext(this@FocusLockService)
+            LockWatchdogJobService.schedule(this@FocusLockService)
+            FocusWidgetProvider.requestUpdate(this@FocusLockService)
+            promoteToForeground(remainingMs, state.subjectNameEn)
+            launchLockActivity()
+            startMonitoringLoops(activeEndElapsedMs, state.subjectNameEn)
+        }
+    }
+
+    private fun resumeExistingLock() {
+        val repo = (application as FocusedApp).container.repository
+        serviceScope.launch {
+            val active = repo.getActiveLock()
+            val remaining = active.endAtMs - System.currentTimeMillis()
+            if (!active.isLocked || remaining <= 0L) {
+                stopLockSession(completedNaturally = true)
+                return@launch
+            }
+            activeEndAtMs = active.endAtMs
+            activeEndElapsedMs = SystemClock.elapsedRealtime() + remaining
+            activeSubjectLabel = active.subjectNameEn
+            LockWatchdogScheduler.scheduleNext(this@FocusLockService)
+            LockWatchdogJobService.schedule(this@FocusLockService)
+            FocusWidgetProvider.requestUpdate(this@FocusLockService)
+            promoteToForeground(remaining, active.subjectNameEn)
+            launchLockActivity()
+            startMonitoringLoops(activeEndElapsedMs, active.subjectNameEn)
+        }
+    }
+
+    private fun promoteToForeground(remainingMs: Long, subjectLabel: String) {
+        val notification = buildNotification(remainingMs, subjectLabel)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun startMonitoringLoops(endElapsedMs: Long, subjectLabel: String) {
+        timerJob?.cancel()
+        guardJob?.cancel()
+
+        timerJob = serviceScope.launch {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            while (isActive) {
+                val remaining = endElapsedMs - SystemClock.elapsedRealtime()
+                if (remaining <= 0L) {
+                    stopLockSession(completedNaturally = true)
+                    break
+                }
+                nm.notify(NOTIFICATION_ID, buildNotification(remaining, subjectLabel))
+                delay(1000L)
+            }
+        }
+
+        guardJob = serviceScope.launch(Dispatchers.Default) {
+            val repo = (application as FocusedApp).container.repository
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            while (isActive) {
+                if (SystemClock.elapsedRealtime() < endElapsedMs && pm.isInteractive) {
+                    val fgPkg = queryForegroundPackage()
+                    if (fgPkg != null && !isAllowedPackage(fgPkg)) {
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastOverlayLaunchMs > 380L) {
+                            lastOverlayLaunchMs = now
+                            repo.incrementBlockedAttempts()
+                            serviceScope.launch {
+                                windowOverlay.show(subjectLabel) { launchLockActivity() }
+                            }
+                            launchLockActivity()
+                        }
+                    }
+                }
+                delay(180L)
+            }
+        }
+    }
+
+    private fun stopLockSession(completedNaturally: Boolean) {
+        isRunning = false
+        activeEndAtMs = 0L
+        activeEndElapsedMs = 0L
+        timerJob?.cancel()
+        guardJob?.cancel()
+        windowOverlay.hide()
+        LockWatchdogScheduler.cancel(this)
+        val repo = (application as FocusedApp).container.repository
+        serviceScope.launch {
+            val previous = repo.finishLockSession(completedNaturally)
+            restoreDnd(previous.previousDndFilter)
+            FocusWidgetProvider.requestUpdate(this@FocusLockService)
+            sendBroadcast(Intent(ACTION_LOCK_ENDED).setPackage(packageName))
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (activeEndElapsedMs > SystemClock.elapsedRealtime()) {
+            val restartIntent = Intent(applicationContext, FocusLockService::class.java).apply {
+                action = ACTION_RESUME_LOCK
+            }
+            val pending = PendingIntent.getForegroundService(
+                applicationContext,
+                4799,
+                restartIntent,
+                PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            am.set(
+                AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                SystemClock.elapsedRealtime() + 150L,
+                pending
+            )
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
+    private fun launchLockActivity() {
+        val intent = Intent(this, LockOverlayActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            )
+        }
+        runCatching { startActivity(intent) }
+    }
+
+    private fun queryForegroundPackage(): String? {
+        if (!PermissionHelper.hasUsageStatsPermission(this)) return null
+        val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+        val end = System.currentTimeMillis()
+        val begin = end - 15_000L
+        val events = usm.queryEvents(begin, end)
+        val event = UsageEvents.Event()
+        var latestResumedPkg: String? = null
+        var latestResumedTime = 0L
+        var latestPausedPkg: String? = null
+        var latestPausedTime = 0L
+
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            val isResume = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                event.eventType == UsageEvents.Event.ACTIVITY_RESUMED
+            } else {
+                @Suppress("DEPRECATION")
+                event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
+            }
+            val isPause = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                event.eventType == UsageEvents.Event.ACTIVITY_PAUSED
+            } else {
+                @Suppress("DEPRECATION")
+                event.eventType == UsageEvents.Event.MOVE_TO_BACKGROUND
+            }
+            if (isResume && event.timeStamp >= latestResumedTime) {
+                latestResumedTime = event.timeStamp
+                latestResumedPkg = event.packageName
+            } else if (isPause && event.timeStamp >= latestPausedTime) {
+                latestPausedTime = event.timeStamp
+                latestPausedPkg = event.packageName
+            }
+        }
+
+        // If user just exited a whitelisted app (e.g. Recents/gesture) without another app resuming yet,
+        // lock immediately after a 350ms grace for internal activity transitions.
+        val whitelist = DeviceLockStateStore.readWhitelist(this)
+        if (latestPausedTime > latestResumedTime &&
+            latestPausedPkg != null &&
+            whitelist.contains(latestPausedPkg) &&
+            (end - latestPausedTime) > 350L
+        ) {
+            return EXITED_ALLOWED_APP_SENTINEL
+        }
+
+        return latestResumedPkg
+    }
+
+    private fun isPhoneCallActive(): Boolean {
+        val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        return audio.mode == AudioManager.MODE_RINGTONE ||
+            audio.mode == AudioManager.MODE_IN_CALL ||
+            audio.mode == AudioManager.MODE_IN_COMMUNICATION
+    }
+
+    private fun isAllowedPackage(pkg: String): Boolean {
+        if (pkg == EXITED_ALLOWED_APP_SENTINEL) return false
+        if (pkg == packageName) return true
+        if (NEVER_ALLOW_PACKAGES.contains(pkg)) return false
+
+        val whitelist = DeviceLockStateStore.readWhitelist(this)
+        if (whitelist.contains(pkg)) return true
+
+        val inCallOrRinging = isPhoneCallActive()
+        val inDialerGrace = SystemClock.elapsedRealtime() < dialerGraceUntilElapsedMs
+
+        if (INCALL_PACKAGES.contains(pkg)) {
+            return inCallOrRinging || inDialerGrace
+        }
+
+        val telecom = getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+        val defaultDialer = telecom?.defaultDialerPackage
+        if (pkg == defaultDialer || DIALER_PACKAGES.contains(pkg)) {
+            return inCallOrRinging || inDialerGrace
+        }
+
+        // All other apps (including Settings, App Info, PackageInstaller, Play Store) stay blocked even during calls
+        return false
+    }
+
+    private fun applyFocusDnd(): Int {
+        if (!PermissionHelper.hasDndPolicyAccess(this)) return -1
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val previous = nm.currentInterruptionFilter
+        if (previous != NotificationManager.INTERRUPTION_FILTER_PRIORITY) {
+            nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+        }
+        return previous
+    }
+
+    private fun restoreDnd(previousFilter: Int) {
+        if (previousFilter < 0 || !PermissionHelper.hasDndPolicyAccess(this)) return
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        runCatching { nm.setInterruptionFilter(previousFilter) }
+    }
+
+    private fun buildNotification(remainingMs: Long, subjectLabel: String): Notification {
+        val totalSec = (remainingMs / 1000L).coerceAtLeast(0L)
+        val hrs = totalSec / 3600
+        val mins = (totalSec % 3600) / 60
+        val secs = totalSec % 60
+        val timeText = String.format(Locale.US, "%02d:%02d:%02d", hrs, mins, secs)
+
+        val openIntent = Intent(this, LockOverlayActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            100,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        return NotificationCompat.Builder(this, CHANNEL_LOCK_ID)
+            .setSmallIcon(R.drawable.ic_lock_notif)
+            .setContentTitle("$subjectLabel • $timeText left")
+            .setContentText("Phone locked for I Am Focused session. Incoming & emergency calls allowed.")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(pendingIntent)
+            .build()
+    }
+
+    override fun onDestroy() {
+        isRunning = false
+        timerJob?.cancel()
+        guardJob?.cancel()
+        windowOverlay.hide()
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    companion object {
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
+        const val CHANNEL_LOCK_ID = "focus_lock_channel"
+        const val CHANNEL_SLOT_ID = "slot_alert_channel"
+        private const val NOTIFICATION_ID = 4701
+
+        const val ACTION_START_LOCK = "com.iamfocused.app.ACTION_START_LOCK"
+        const val ACTION_RESUME_LOCK = "com.iamfocused.app.ACTION_RESUME_LOCK"
+        const val ACTION_REASSERT_LOCK = "com.iamfocused.app.ACTION_REASSERT_LOCK"
+        const val ACTION_LOCK_SCREEN_VISIBLE = "com.iamfocused.app.ACTION_LOCK_SCREEN_VISIBLE"
+        const val ACTION_GRANT_DIALER_GRACE = "com.iamfocused.app.ACTION_GRANT_DIALER_GRACE"
+        const val ACTION_STOP_EARLY = "com.iamfocused.app.ACTION_STOP_EARLY"
+        const val ACTION_LOCK_ENDED = "com.iamfocused.app.ACTION_LOCK_ENDED"
+
+        private const val DIALER_GRACE_MS = 20_000L
+        private const val EXITED_ALLOWED_APP_SENTINEL = "__EXITED_ALLOWED_APP__"
+
+        private val NEVER_ALLOW_PACKAGES = setOf(
+            "com.android.settings",
+            "com.android.packageinstaller",
+            "com.google.android.packageinstaller",
+            "com.android.vending"
+        )
+
+        const val EXTRA_SUBJECT_ID = "extra_subject_id"
+        const val EXTRA_SLOT_ID = "extra_slot_id"
+        const val EXTRA_DURATION_SEC = "extra_duration_sec"
+        const val EXTRA_STRICTNESS = "extra_strictness"
+        const val EXTRA_ENABLE_DND = "extra_enable_dnd"
+
+        private val INCALL_PACKAGES = setOf(
+            "com.android.incallui",
+            "com.samsung.android.incallui",
+            "com.android.server.telecom",
+            "com.android.phone",
+            "com.android.emergency"
+        )
+
+        private val DIALER_PACKAGES = setOf(
+            "com.android.dialer",
+            "com.google.android.dialer",
+            "com.samsung.android.dialer"
+        )
+
+        fun createNotificationChannels(context: Context) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val lockChannel = NotificationChannel(
+                CHANNEL_LOCK_ID,
+                context.getString(R.string.channel_lock_name),
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = context.getString(R.string.channel_lock_desc)
+                setShowBadge(false)
+            }
+            val slotChannel = NotificationChannel(
+                CHANNEL_SLOT_ID,
+                context.getString(R.string.channel_slot_name),
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = context.getString(R.string.channel_slot_desc)
+            }
+            nm.createNotificationChannel(lockChannel)
+            nm.createNotificationChannel(slotChannel)
+        }
+
+        fun startLock(
+            context: Context,
+            subjectId: Long,
+            slotId: Long?,
+            durationSeconds: Long,
+            strictness: StrictnessLevel,
+            enableDnd: Boolean
+        ) {
+            val intent = Intent(context, FocusLockService::class.java).apply {
+                action = ACTION_START_LOCK
+                putExtra(EXTRA_SUBJECT_ID, subjectId)
+                putExtra(EXTRA_SLOT_ID, slotId ?: -1L)
+                putExtra(EXTRA_DURATION_SEC, durationSeconds)
+                putExtra(EXTRA_STRICTNESS, strictness.name)
+                putExtra(EXTRA_ENABLE_DND, enableDnd)
+            }
+            context.startForegroundService(intent)
+        }
+
+        fun resumeLock(context: Context) {
+            val intent = Intent(context, FocusLockService::class.java).apply {
+                action = ACTION_RESUME_LOCK
+            }
+            context.startForegroundService(intent)
+        }
+
+        fun stopEarly(context: Context) {
+            val intent = Intent(context, FocusLockService::class.java).apply {
+                action = ACTION_STOP_EARLY
+            }
+            context.startService(intent)
+        }
+
+        fun reassertLock(context: Context) {
+            val intent = Intent(context, FocusLockService::class.java).apply {
+                action = ACTION_REASSERT_LOCK
+            }
+            runCatching { context.startService(intent) }
+        }
+
+        fun notifyOverlayVisible(context: Context) {
+            val intent = Intent(context, FocusLockService::class.java).apply {
+                action = ACTION_LOCK_SCREEN_VISIBLE
+            }
+            runCatching { context.startService(intent) }
+        }
+
+        fun grantDialerGrace(context: Context) {
+            val intent = Intent(context, FocusLockService::class.java).apply {
+                action = ACTION_GRANT_DIALER_GRACE
+            }
+            runCatching { context.startService(intent) }
+        }
+    }
+}
+

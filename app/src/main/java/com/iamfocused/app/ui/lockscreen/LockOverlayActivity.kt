@@ -1,0 +1,965 @@
+package com.iamfocused.app.ui.lockscreen
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.iamfocused.app.FocusedApp
+import com.iamfocused.app.domain.model.ActiveLockState
+import com.iamfocused.app.domain.model.AppLanguage
+import com.iamfocused.app.domain.model.StrictnessLevel
+import com.iamfocused.app.domain.model.ThemeMode
+import com.iamfocused.app.service.FocusLockService
+import com.iamfocused.app.ui.components.BRUTAL_QUOTES
+import com.iamfocused.app.ui.components.bi
+import com.iamfocused.app.ui.theme.FocusedTheme
+import com.iamfocused.app.util.AmbientSoundPlayer
+import com.iamfocused.app.util.PermissionHelper
+import kotlinx.coroutines.delay
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.random.Random
+
+class LockOverlayActivity : ComponentActivity() {
+
+    private val soundPlayer = AmbientSoundPlayer()
+
+    @Volatile
+    private var isLockSessionActive = false
+
+    @Volatile
+    private var allowingDialer = false
+
+    @Volatile
+    private var isInternalDialogOpen = false
+
+    private val lockEndedReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == FocusLockService.ACTION_LOCK_ENDED) {
+                isLockSessionActive = false
+                finish()
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
+        applyImmersiveLockBars()
+
+        registerReceiver(
+            lockEndedReceiver,
+            IntentFilter(FocusLockService.ACTION_LOCK_ENDED),
+            RECEIVER_NOT_EXPORTED
+        )
+
+        val repo = (application as FocusedApp).container.repository
+
+        setContent {
+            val activeLock by repo.activeLockFlow.collectAsStateWithLifecycle(ActiveLockState())
+            val settings by repo.userSettingsFlow.collectAsStateWithLifecycle(com.iamfocused.app.domain.model.UserSettings())
+
+            LaunchedEffect(activeLock.isLocked, activeLock.endAtMs) {
+                isLockSessionActive = activeLock.isLocked && activeLock.endAtMs > System.currentTimeMillis()
+                if (!activeLock.isLocked && activeLock.endAtMs == 0L) {
+                    delay(400L)
+                    if (!repo.getActiveLock().isLocked) {
+                        isLockSessionActive = false
+                        finish()
+                    }
+                }
+            }
+
+            FocusedTheme(themeMode = ThemeMode.DARK) {
+                LockScreenContent(
+                    activeLock = activeLock,
+                    whitelistedPackages = settings.whitelistedPackages,
+                    isBangla = settings.language == AppLanguage.BANGLA,
+                    soundPlayer = soundPlayer,
+                    onDialogStateChanged = { open -> isInternalDialogOpen = open },
+                    onLaunchStudyApp = { pkg ->
+                        packageManager.getLaunchIntentForPackage(pkg)?.let { launchIntent ->
+                            allowingDialer = true
+                            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            runCatching { startActivity(launchIntent) }
+                        }
+                    },
+                    onEmergencyCall = { phoneNumber ->
+                        allowingDialer = true
+                        FocusLockService.grantDialerGrace(this)
+                        PermissionHelper.launchEmergencyDialer(this, phoneNumber)
+                    },
+                    onUnlockConfirmed = {
+                        isLockSessionActive = false
+                        soundPlayer.stop()
+                        FocusLockService.stopEarly(this)
+                        finish()
+                    }
+                )
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        allowingDialer = false
+        applyImmersiveLockBars()
+        if (isLockSessionActive && !FocusLockService.isRunning) {
+            runCatching { FocusLockService.resumeLock(this) }
+        }
+        FocusLockService.notifyOverlayVisible(this)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            applyImmersiveLockBars()
+        } else if (!isInternalDialogOpen) {
+            // Fires immediately when user opens Recents or pulls down Quick Settings
+            closeSystemDialogsLegacy()
+            reassertIfLeavingInteractively()
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (!isInternalDialogOpen) {
+            reassertIfLeavingInteractively()
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        reassertIfLeavingInteractively()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        val wasDialerLaunch = allowingDialer
+        allowingDialer = false
+        if (!wasDialerLaunch) {
+            reassertIfLeavingInteractively()
+        }
+    }
+
+    private fun applyImmersiveLockBars() {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    @Suppress("DEPRECATION")
+    private fun closeSystemDialogsLegacy() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            runCatching { sendBroadcast(Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)) }
+        }
+    }
+
+    private fun reassertIfLeavingInteractively() {
+        if (!isLockSessionActive || allowingDialer || isFinishing) return
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (pm.isInteractive) {
+            FocusLockService.reassertLock(this)
+        }
+    }
+
+    override fun onDestroy() {
+        soundPlayer.stop()
+        runCatching { unregisterReceiver(lockEndedReceiver) }
+        super.onDestroy()
+    }
+}
+
+@Composable
+private fun LockScreenContent(
+    activeLock: ActiveLockState,
+    whitelistedPackages: Set<String>,
+    isBangla: Boolean,
+    soundPlayer: AmbientSoundPlayer,
+    onDialogStateChanged: (Boolean) -> Unit,
+    onLaunchStudyApp: (String) -> Unit,
+    onEmergencyCall: (String?) -> Unit,
+    onUnlockConfirmed: () -> Unit
+) {
+    // Intercept hardware back gesture so user stays locked in
+    BackHandler(enabled = true) { }
+
+    val scope = rememberCoroutineScope()
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var isAmbientPlaying by remember { mutableStateOf(false) }
+    var showCalculator by remember { mutableStateOf(false) }
+    var showEmergencyDialog by remember { mutableStateOf(false) }
+    var showExitChallenge by remember { mutableStateOf(false) }
+    var lockdownNotice by remember { mutableStateOf(false) }
+    var showMistakeUndoDialog by remember { mutableStateOf(false) }
+    var quoteIndex by remember { mutableIntStateOf(Random.nextInt(BRUTAL_QUOTES.size)) }
+
+    LaunchedEffect(
+        showCalculator,
+        showEmergencyDialog,
+        showExitChallenge,
+        lockdownNotice,
+        showMistakeUndoDialog
+    ) {
+        onDialogStateChanged(
+            showCalculator ||
+                showEmergencyDialog ||
+                showExitChallenge ||
+                lockdownNotice ||
+                showMistakeUndoDialog
+        )
+    }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(250L)
+        }
+    }
+
+    // Automatically rotate random motivational quotes every 10 seconds
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(10_000L)
+            if (BRUTAL_QUOTES.size > 1) {
+                var next = Random.nextInt(BRUTAL_QUOTES.size)
+                if (next == quoteIndex) next = (quoteIndex + 1) % BRUTAL_QUOTES.size
+                quoteIndex = next
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { soundPlayer.stop() }
+    }
+
+    val totalMs = (activeLock.endAtMs - activeLock.startedAtMs).coerceAtLeast(1L)
+    val remainingMs = (activeLock.endAtMs - nowMs).coerceAtLeast(0L)
+    val remainingRatio = (remainingMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+
+    val totalSec = remainingMs / 1000L
+    val hrs = totalSec / 3600
+    val mins = (totalSec % 3600) / 60
+    val secs = totalSec % 60
+    val clockText = String.format(Locale.US, "%02d:%02d:%02d", hrs, mins, secs)
+
+    val unlockTimeText = remember(activeLock.endAtMs, activeLock.startedAtMs) {
+        if (activeLock.endAtMs <= 0L) "--:--"
+        else {
+            val isMultiDay = (activeLock.endAtMs - System.currentTimeMillis()) >= 24L * 3600L * 1000L
+            val pattern = if (isMultiDay) "MMM d, hh:mm a" else "hh:mm a"
+            DateTimeFormatter.ofPattern(pattern)
+                .withZone(ZoneId.systemDefault())
+                .format(Instant.ofEpochMilli(activeLock.endAtMs))
+        }
+    }
+
+    val currentQuote = BRUTAL_QUOTES[quoteIndex.mod(BRUTAL_QUOTES.size)]
+
+    val currentTimeFormatter = remember { DateTimeFormatter.ofPattern("hh:mm a") }
+    val currentDateFormatter = remember { DateTimeFormatter.ofPattern("EEE, dd MMM yyyy") }
+    val currentInstant = Instant.ofEpochMilli(nowMs).atZone(ZoneId.systemDefault())
+    val currentTimeText = currentInstant.format(currentTimeFormatter)
+    val currentDateText = currentInstant.format(currentDateFormatter)
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Animated Aurora + Snow + Colorful Falling Leaves
+        AuroraSnowAndLeavesBackground()
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 22.dp, vertical = 34.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Top Live Clock & Date + Subject Pill + Auto-Rotating Motivational Quote Card
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color(0x1EFFFFFF),
+                    border = BorderStroke(1.dp, Color(0x2EFFFFFF))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = currentTimeText,
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "•",
+                            color = Color(0xFF5EEAD4)
+                        )
+                        Text(
+                            text = currentDateText,
+                            color = Color(0xFFCBD5E1),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(Color(0xAA0F766E), Color(0xAA4338CA))
+                            )
+                        )
+                        .padding(horizontal = 18.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = Color(0xFF99F6E4),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isBangla) activeLock.subjectNameBn else activeLock.subjectNameEn,
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0x22FFFFFF),
+                    border = BorderStroke(1.dp, Color(0x33FFFFFF)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable {
+                            if (BRUTAL_QUOTES.size > 1) {
+                                var next = Random.nextInt(BRUTAL_QUOTES.size)
+                                if (next == quoteIndex) next = (quoteIndex + 1) % BRUTAL_QUOTES.size
+                                quoteIndex = next
+                            }
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = Color(0xFFFBBF24),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        AnimatedContent(
+                            targetState = if (isBangla) currentQuote.bn else currentQuote.en,
+                            transitionSpec = {
+                                (fadeIn() + slideInVertically { it / 3 }) togetherWith
+                                    (fadeOut() + slideOutVertically { -it / 3 })
+                            },
+                            label = "lock_quote"
+                        ) { quoteText ->
+                            Text(
+                                text = quoteText,
+                                color = Color(0xFFF1F5F9),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontStyle = FontStyle.Italic
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Center Colorful Circular Countdown Ring
+            ColorfulCircularTimer(
+                clockText = clockText,
+                unlockTimeText = unlockTimeText,
+                remainingRatio = remainingRatio,
+                isLongHours = hrs >= 100,
+                isBangla = isBangla
+            )
+
+            // Bottom Allowed Study Apps + Glassmorphic Dock + Exit Option
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (whitelistedPackages.isNotEmpty()) {
+                    val context = LocalContext.current
+                    val allowedApps = remember(whitelistedPackages) {
+                        whitelistedPackages.mapNotNull { pkg ->
+                            runCatching {
+                                val info = context.packageManager.getApplicationInfo(pkg, 0)
+                                val label = context.packageManager.getApplicationLabel(info).toString()
+                                pkg to label
+                            }.getOrNull()
+                        }.sortedBy { it.second.lowercase() }
+                    }
+
+                    if (allowedApps.isNotEmpty()) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp)
+                        ) {
+                            items(allowedApps, key = { it.first }) { (pkg, label) ->
+                                val iconBitmap = remember(pkg) {
+                                    runCatching {
+                                        context.packageManager.getApplicationIcon(pkg)
+                                            .toBitmap(56, 56)
+                                            .asImageBitmap()
+                                    }.getOrNull()
+                                }
+                                Surface(
+                                    onClick = { onLaunchStudyApp(pkg) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color(0x28FFFFFF),
+                                    border = BorderStroke(1.dp, Color(0x36FFFFFF))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (iconBitmap != null) {
+                                            Image(
+                                                bitmap = iconBitmap,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                        }
+                                        Text(
+                                            text = label,
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color(0x20FFFFFF),
+                    border = BorderStroke(1.dp, Color(0x2EFFFFFF)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = { showCalculator = true },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = Color(0x3338BDF8),
+                                contentColor = Color(0xFFE0F2FE)
+                            )
+                        ) {
+                            Icon(Icons.Rounded.Calculate, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(bi(isBangla, "Calc", "ক্যালক"), maxLines = 1)
+                        }
+
+                        FilledTonalButton(
+                            onClick = { isAmbientPlaying = soundPlayer.toggle(scope) },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = if (isAmbientPlaying) Color(0x6610B981) else Color(0x33A78BFA),
+                                contentColor = Color.White
+                            )
+                        ) {
+                            Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(bi(isBangla, if (isAmbientPlaying) "Rain On" else "Rain", "শব্দ"), maxLines = 1)
+                        }
+
+                        FilledTonalButton(
+                            onClick = { showEmergencyDialog = true },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = Color(0x33FB7185),
+                                contentColor = Color(0xFFFFE4E6)
+                            )
+                        ) {
+                            Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(bi(isBangla, "Call", "কল"), maxLines = 1)
+                        }
+                    }
+                }
+
+                TextButton(
+                    onClick = {
+                        val elapsedSinceStart = System.currentTimeMillis() - activeLock.startedAtMs
+                        when {
+                            activeLock.startedAtMs > 0L && elapsedSinceStart < 30_000L -> {
+                                showMistakeUndoDialog = true
+                            }
+                            activeLock.strictness == StrictnessLevel.LOCKDOWN -> {
+                                lockdownNotice = true
+                            }
+                            else -> {
+                                showExitChallenge = true
+                            }
+                        }
+                    }
+                ) {
+                    val elapsedSec = ((nowMs - activeLock.startedAtMs) / 1000L).coerceAtLeast(0L)
+                    val inGrace = activeLock.startedAtMs > 0L && elapsedSec < 30L
+                    Text(
+                        text = if (inGrace) {
+                            bi(
+                                isBangla,
+                                "Started by mistake? Cancel (${30 - elapsedSec}s)",
+                                "ভুলে শুরু? বাতিল করুন (${30 - elapsedSec}সে)"
+                            )
+                        } else {
+                            bi(isBangla, "Need to exit early?", "আগে বের হতে চান?")
+                        },
+                        color = if (inGrace) Color(0xFF5EEAD4) else Color(0xFF94A3B8),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+        }
+    }
+
+    if (showCalculator) {
+        SimpleCalculatorDialog(
+            isBangla = isBangla,
+            onDismiss = { showCalculator = false }
+        )
+    }
+
+    if (showEmergencyDialog) {
+        EmergencyCallDialog(
+            isBangla = isBangla,
+            onDial = { number ->
+                showEmergencyDialog = false
+                onEmergencyCall(number)
+            },
+            onDismiss = { showEmergencyDialog = false }
+        )
+    }
+
+    if (showMistakeUndoDialog) {
+        AlertDialog(
+            onDismissRequest = { showMistakeUndoDialog = false },
+            title = { Text(bi(isBangla, "Started by Mistake?", "ভুলে শুরু করেছেন?")) },
+            text = {
+                Text(
+                    bi(
+                        isBangla,
+                        "You are within the 30-second grace window. Cancel this lock session immediately?",
+                        "আপনি ৩০ সেকেন্ডের গ্রেস সময়ের মধ্যে আছেন। এখনই লক বাতিল করবেন?"
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showMistakeUndoDialog = false
+                        onUnlockConfirmed()
+                    }
+                ) {
+                    Text(bi(isBangla, "Cancel Lock", "লক বাতিল"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMistakeUndoDialog = false }) {
+                    Text(bi(isBangla, "Keep Studying", "পড়া চালিয়ে যাই"))
+                }
+            }
+        )
+    }
+
+    if (lockdownNotice) {
+        AlertDialog(
+            onDismissRequest = { lockdownNotice = false },
+            title = { Text(bi(isBangla, "Lockdown Active", "লকডাউন চালু আছে")) },
+            text = {
+                Text(
+                    bi(
+                        isBangla,
+                        "Lockdown mode cannot be cancelled early (max 12h). Emergency calls remain accessible.",
+                        "লকডাউন মোড সময় শেষের আগে বন্ধ করা যাবে না (সর্বোচ্চ ১২ ঘণ্টা)। জরুরি কল ব্যবহার করতে পারবেন।"
+                    )
+                )
+            },
+            confirmButton = {
+                Button(onClick = { lockdownNotice = false }) { Text("OK") }
+            }
+        )
+    }
+
+    if (showExitChallenge) {
+        EarlyExitChallengeDialog(
+            strictness = activeLock.strictness,
+            isBangla = isBangla,
+            onUnlocked = {
+                showExitChallenge = false
+                onUnlockConfirmed()
+            },
+            onDismiss = { showExitChallenge = false }
+        )
+    }
+}
+
+@Composable
+private fun EarlyExitChallengeDialog(
+    strictness: StrictnessLevel,
+    isBangla: Boolean,
+    onUnlocked: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    if (strictness == StrictnessLevel.STANDARD) {
+        var secondsLeft by remember { mutableIntStateOf(15) }
+        LaunchedEffect(Unit) {
+            while (secondsLeft > 0) {
+                delay(1000L)
+                secondsLeft--
+            }
+        }
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(bi(isBangla, "Pause & Think", "একটু ভাবুন")) },
+            text = {
+                Text(
+                    bi(
+                        isBangla,
+                        "Wait $secondsLeft seconds to confirm unlocking early.",
+                        "আগে আনলক নিশ্চিত করতে $secondsLeft সেকেন্ড অপেক্ষা করুন।"
+                    )
+                )
+            },
+            confirmButton = {
+                Button(enabled = secondsLeft == 0, onClick = onUnlocked) {
+                    Text(bi(isBangla, "Unlock", "আনলক"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismiss) {
+                    Text(bi(isBangla, "Keep Studying", "পড়া চালিয়ে যাই"))
+                }
+            }
+        )
+    } else {
+        // STRICT mode: 3 mental-ability / arithmetic puzzles
+        var solvedCount by remember { mutableIntStateOf(0) }
+        var a by remember { mutableIntStateOf(Random.nextInt(14, 49)) }
+        var b by remember { mutableIntStateOf(Random.nextInt(12, 39)) }
+        var c by remember { mutableIntStateOf(Random.nextInt(3, 9)) }
+        var answerInput by remember { mutableStateOf("") }
+        val expected = a * c + b
+
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = {
+                Text(bi(isBangla, "Strict Challenge (${solvedCount + 1}/3)", "কঠোর চ্যালেঞ্জ (${solvedCount + 1}/3)"))
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "$a × $c + $b = ?",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    OutlinedTextField(
+                        value = answerInput,
+                        onValueChange = { answerInput = it.filter { ch -> ch.isDigit() } },
+                        label = { Text(bi(isBangla, "Your Answer", "উত্তর লিখুন")) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (answerInput.toIntOrNull() == expected) {
+                            if (solvedCount >= 2) {
+                                onUnlocked()
+                            } else {
+                                solvedCount++
+                                a = Random.nextInt(14, 49)
+                                b = Random.nextInt(12, 39)
+                                c = Random.nextInt(3, 9)
+                                answerInput = ""
+                            }
+                        } else {
+                            answerInput = ""
+                        }
+                    }
+                ) {
+                    Text(bi(isBangla, "Submit", "জমা দিন"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismiss) {
+                    Text(bi(isBangla, "Back to Study", "পড়ায় ফিরি"))
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SimpleCalculatorDialog(
+    isBangla: Boolean,
+    onDismiss: () -> Unit
+) {
+    var display by remember { mutableStateOf("0") }
+    var firstOperand by remember { mutableStateOf<Double?>(null) }
+    var pendingOp by remember { mutableStateOf<String?>(null) }
+    var clearOnNext by remember { mutableStateOf(false) }
+
+    fun pressDigit(d: String) {
+        display = if (display == "0" || clearOnNext) {
+            clearOnNext = false
+            d
+        } else {
+            display + d
+        }
+    }
+
+    fun applyOp(op: String) {
+        val current = display.toDoubleOrNull() ?: 0.0
+        if (firstOperand != null && pendingOp != null && !clearOnNext) {
+            val res = when (pendingOp) {
+                "+" -> firstOperand!! + current
+                "−" -> firstOperand!! - current
+                "×" -> firstOperand!! * current
+                "÷" -> if (current != 0.0) firstOperand!! / current else 0.0
+                else -> current
+            }
+            display = if (res % 1.0 == 0.0) res.toLong().toString() else String.format(Locale.US, "%.4f", res).trimEnd('0').trimEnd('.')
+            firstOperand = res
+        } else {
+            firstOperand = current
+        }
+        pendingOp = if (op == "=") null else op
+        clearOnNext = true
+    }
+
+    val rows = listOf(
+        listOf("7", "8", "9", "÷"),
+        listOf("4", "5", "6", "×"),
+        listOf("1", "2", "3", "−"),
+        listOf("C", "0", "=", "+")
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(bi(isBangla, "Study Calculator", "ক্যালকুলেটর")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(14.dp),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    Text(
+                        text = display,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+                rows.forEach { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        row.forEach { key ->
+                            OutlinedButton(
+                                onClick = {
+                                    when (key) {
+                                        "C" -> {
+                                            display = "0"
+                                            firstOperand = null
+                                            pendingOp = null
+                                        }
+                                        "+", "−", "×", "÷", "=" -> applyOp(key)
+                                        else -> pressDigit(key)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(key, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(bi(isBangla, "Close", "বন্ধ করুন")) }
+        }
+    )
+}
+
+@Composable
+private fun EmergencyCallDialog(
+    isBangla: Boolean,
+    onDial: (String?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var number by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(bi(isBangla, "Emergency Call", "জরুরি কল")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = bi(
+                        isBangla,
+                        "Dialer closes automatically after 20s unless a call is active.",
+                        "কল চালু না হলে ২০ সেকেন্ড পর ডায়ালার স্বয়ংক্রিয়ভাবে বন্ধ হয়ে যাবে।"
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onDial("999") },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("999")
+                    }
+                    OutlinedButton(
+                        onClick = { onDial("112") },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("112")
+                    }
+                }
+                OutlinedTextField(
+                    value = number,
+                    onValueChange = { v -> number = v.filter { it.isDigit() || it == '+' || it == '*' || it == '#' } },
+                    label = { Text(bi(isBangla, "Phone Number", "ফোন নম্বর")) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = number.isNotBlank(),
+                onClick = { onDial(number) }
+            ) {
+                Text(bi(isBangla, "Open Dialer", "ডায়াল করুন"))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(bi(isBangla, "Cancel", "বাতিল"))
+            }
+        }
+    )
+}
+

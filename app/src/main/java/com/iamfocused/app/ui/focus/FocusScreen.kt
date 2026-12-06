@@ -1,0 +1,653 @@
+package com.iamfocused.app.ui.focus
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.iamfocused.app.data.local.db.SubjectEntity
+import com.iamfocused.app.domain.model.AppLanguage
+import com.iamfocused.app.domain.model.StrictnessLevel
+import com.iamfocused.app.domain.model.UserSettings
+import com.iamfocused.app.ui.components.GlassCard
+import com.iamfocused.app.ui.components.GradientGlassButton
+import com.iamfocused.app.ui.components.bi
+import com.iamfocused.app.ui.components.formatDurationMinutes
+import com.iamfocused.app.ui.components.formatDurationSeconds
+import com.iamfocused.app.util.PermissionStatus
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private val SLIDER_STOPS_SECONDS = listOf(
+    6L, 15L, 30L, 60L, 120L, 300L, 600L, 900L, 1200L, 1500L,
+    1800L, 2700L, 3600L, 5400L, 7200L, 9000L, 10800L, 14400L,
+    18000L, 21600L, 28800L, 36000L, 43200L
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun FocusScreen(
+    settings: UserSettings,
+    subjects: List<SubjectEntity>,
+    todayMinutes: Int,
+    streakDays: Int,
+    permissionStatus: PermissionStatus,
+    onOpenPermissions: () -> Unit,
+    onOpenWhitelist: () -> Unit,
+    onAddSubject: (String, String, Long) -> Unit,
+    onStartLock: (subjectId: Long, durationSeconds: Long, strictness: StrictnessLevel) -> Unit
+) {
+    val isBangla = settings.language == AppLanguage.BANGLA
+    var selectedSubjectId by remember(subjects) {
+        mutableLongStateOf(subjects.firstOrNull()?.id ?: 1L)
+    }
+    var durationSeconds by remember { mutableLongStateOf(3600L) }
+    var isCustomDuration by remember { mutableStateOf(false) }
+    var hoursInput by remember { mutableStateOf("1") }
+    var minutesInput by remember { mutableStateOf("0") }
+    var secondsInput by remember { mutableStateOf("0") }
+    var strictness by remember(settings.defaultStrictness) {
+        mutableStateOf(settings.defaultStrictness)
+    }
+    var showAddSubjectDialog by remember { mutableStateOf(false) }
+
+    fun syncInputsFromSeconds(totalSec: Long) {
+        val safe = totalSec.coerceAtLeast(6L)
+        durationSeconds = safe
+        hoursInput = (safe / 3600L).toString()
+        minutesInput = ((safe % 3600L) / 60L).toString()
+        secondsInput = (safe % 60L).toString()
+    }
+
+    fun updateFromTypedInputs(hText: String, mText: String, sText: String) {
+        hoursInput = hText
+        minutesInput = mText
+        secondsInput = sText
+        val h = hText.toLongOrNull() ?: 0L
+        val m = mText.toLongOrNull() ?: 0L
+        val s = sText.toLongOrNull() ?: 0L
+        val computed = (h * 3600L) + (m * 60L) + s
+        durationSeconds = computed.coerceAtLeast(6L)
+    }
+
+    val presets = listOf(
+        6L to bi(isBangla, "0.1m (6s)", "০.১মি (৬সে)"),
+        1800L to formatDurationSeconds(1800L, isBangla),
+        3600L to formatDurationSeconds(3600L, isBangla),
+        7200L to formatDurationSeconds(7200L, isBangla),
+        10800L to formatDurationSeconds(10800L, isBangla)
+    )
+    val goalProgress = (todayMinutes.toFloat() / settings.dailyGoalMinutes.coerceAtLeast(1)).coerceIn(0f, 1f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Daily Progress + Streak Glass Hero Card
+        GlassCard(
+            accentTint = Color(0xFF2DD4BF),
+            highlighted = true
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = bi(isBangla, "Today's Focus", "আজকের পড়া"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "${formatDurationMinutes(todayMinutes, isBangla)} / ${formatDurationMinutes(settings.dailyGoalMinutes, isBangla)}",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0x28F97316))
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LocalFireDepartment,
+                            contentDescription = null,
+                            tint = Color(0xFFF97316),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = bi(isBangla, "$streakDays day streak", "$streakDays দিন ধারাবাহিক"),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                Spacer(Modifier.width(12.dp))
+
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(68.dp)
+                ) {
+                    val trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val stroke = 7.dp.toPx()
+                        drawArc(
+                            color = trackColor,
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            style = Stroke(width = stroke, cap = StrokeCap.Round)
+                        )
+                        drawArc(
+                            brush = Brush.sweepGradient(
+                                listOf(
+                                    Color(0xFF2DD4BF),
+                                    Color(0xFF38BDF8),
+                                    Color(0xFF818CF8),
+                                    Color(0xFF2DD4BF)
+                                )
+                            ),
+                            startAngle = -90f,
+                            sweepAngle = 360f * goalProgress,
+                            useCenter = false,
+                            style = Stroke(width = stroke, cap = StrokeCap.Round)
+                        )
+                    }
+                    Text(
+                        text = "${(goalProgress * 100).toInt()}%",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+
+        // Permission banner if core permissions missing
+        if (!permissionStatus.isCoreLockReady) {
+            GlassCard(
+                onClick = onOpenPermissions,
+                accentTint = Color(0xFFFB7185),
+                highlighted = true,
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WarningAmber,
+                        contentDescription = null,
+                        tint = Color(0xFFFB7185)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = bi(isBangla, "Setup Lock Permissions", "লক অনুমতি সেট করুন"),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = bi(
+                                isBangla,
+                                "Tap to allow Overlay, Usage Access & Exact Alarms for reliable lock.",
+                                "ফোন লক সঠিকভাবে কাজ করতে Overlay, Usage ও Exact Alarm দিন।"
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        // Subject Tag Selector
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = bi(isBangla, "Study Subject", "পড়ার বিষয়"),
+                style = MaterialTheme.typography.titleMedium
+            )
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(end = 8.dp)
+            ) {
+                items(subjects, key = { it.id }) { subject ->
+                    val selected = subject.id == selectedSubjectId
+                    FilterChip(
+                        selected = selected,
+                        onClick = { selectedSubjectId = subject.id },
+                        leadingIcon = {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(subject.colorHex))
+                            )
+                        },
+                        label = { Text(if (isBangla) subject.nameBn else subject.nameEn) }
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = false,
+                        onClick = { showAddSubjectDialog = true },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        label = { Text(bi(isBangla, "Custom", "নতুন")) }
+                    )
+                }
+            }
+        }
+
+        // Duration Selector (0.1 min / 6s to unlimited)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = bi(isBangla, "Lock Duration", "লকের সময়কাল"),
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(MaterialTheme.colorScheme.primaryContainer)
+                        .clickable { isCustomDuration = !isCustomDuration }
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = formatDurationSeconds(durationSeconds, isBangla),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(end = 8.dp)
+            ) {
+                items(presets, key = { it.first }) { (sec, label) ->
+                    FilterChip(
+                        selected = !isCustomDuration && durationSeconds == sec,
+                        onClick = {
+                            isCustomDuration = false
+                            syncInputsFromSeconds(sec)
+                        },
+                        label = { Text(label) }
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = isCustomDuration,
+                        onClick = { isCustomDuration = !isCustomDuration },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        label = { Text(bi(isBangla, "Custom", "নিজস্ব")) }
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = isCustomDuration) {
+                val nearestSliderIdx = remember(durationSeconds) {
+                    SLIDER_STOPS_SECONDS.indices.minByOrNull { idx ->
+                        abs(SLIDER_STOPS_SECONDS[idx] - durationSeconds)
+                    } ?: 0
+                }
+
+                GlassCard(
+                    shape = RoundedCornerShape(18.dp),
+                    accentTint = Color(0xFF38BDF8)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = bi(isBangla, "Quick Slide (6s – 12h)", "স্লাইডার (৬সে – ১২ঘ)"),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = bi(isBangla, "Min 0.1m • Max Unlimited", "সর্বনিম্ন ০.১মি • সীমাহীন"),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        Slider(
+                            value = nearestSliderIdx.toFloat(),
+                            onValueChange = { raw ->
+                                val idx = raw.roundToInt().coerceIn(0, SLIDER_STOPS_SECONDS.lastIndex)
+                                syncInputsFromSeconds(SLIDER_STOPS_SECONDS[idx])
+                            },
+                            valueRange = 0f..SLIDER_STOPS_SECONDS.lastIndex.toFloat()
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("0.1m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("15m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("1h", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("4h", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("12h+", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+
+                        // Modern Direct H : M : S Inputs (Unlimited Hours)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = hoursInput,
+                                onValueChange = { v ->
+                                    val clean = v.filter { it.isDigit() }.take(5)
+                                    updateFromTypedInputs(clean, minutesInput, secondsInput)
+                                },
+                                label = { Text(bi(isBangla, "Hours", "ঘণ্টা")) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = minutesInput,
+                                onValueChange = { v ->
+                                    val clean = v.filter { it.isDigit() }.take(4)
+                                    updateFromTypedInputs(hoursInput, clean, secondsInput)
+                                },
+                                label = { Text(bi(isBangla, "Min", "মিনিট")) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = secondsInput,
+                                onValueChange = { v ->
+                                    val clean = v.filter { it.isDigit() }.take(4)
+                                    updateFromTypedInputs(hoursInput, minutesInput, clean)
+                                },
+                                label = { Text(bi(isBangla, "Sec", "সেকেন্ড")) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        // One-tap stackable time nudges (works up to unlimited hours/days)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                6L to "+6s",
+                                60L to "+1m",
+                                900L to "+15m",
+                                3600L to "+1h",
+                                86400L to "+24h"
+                            ).forEach { (delta, tag) ->
+                                OutlinedButton(
+                                    onClick = { syncInputsFromSeconds(durationSeconds + delta) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                    modifier = Modifier.height(32.dp)
+                                ) {
+                                    Text(tag, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            TextButton(
+                                onClick = { syncInputsFromSeconds(6L) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Text(bi(isBangla, "0.1m", "০.১মি"), style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Strictness Selector (Lockdown capped at 12h for safety)
+        val lockdownAllowed = durationSeconds <= 43_200L
+        if (!lockdownAllowed && strictness == StrictnessLevel.LOCKDOWN) {
+            strictness = StrictnessLevel.STRICT
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = bi(isBangla, "Lock Strictness", "লকের কঠোরতা"),
+                style = MaterialTheme.typography.titleMedium
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                StrictnessLevel.entries.forEach { level ->
+                    val enabled = level != StrictnessLevel.LOCKDOWN || lockdownAllowed
+                    FilterChip(
+                        selected = strictness == level,
+                        enabled = enabled,
+                        onClick = { strictness = level },
+                        modifier = Modifier.weight(1f),
+                        label = {
+                            Text(
+                                text = if (isBangla) level.titleBn else level.titleEn,
+                                maxLines = 1
+                            )
+                        }
+                    )
+                }
+            }
+            Text(
+                text = if (!lockdownAllowed) {
+                    bi(
+                        isBangla,
+                        "Lockdown is capped at 12h for safety. Sessions over 12h use Strict Challenge unlock.",
+                        "নিরাপত্তার জন্য লকডাউন সর্বোচ্চ ১২ ঘণ্টা। ১২ ঘণ্টার বেশি হলে কঠোর চ্যালেঞ্জ আনলক চালু থাকবে।"
+                    )
+                } else {
+                    if (isBangla) strictness.descBn else strictness.descEn
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        // Optional Whitelisted Study Apps Glass Card
+        GlassCard(
+            onClick = onOpenWhitelist,
+            shape = RoundedCornerShape(16.dp),
+            accentTint = Color(0xFF818CF8),
+            highlighted = settings.whitelistedPackages.isNotEmpty()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Apps,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = bi(isBangla, "Allowed Study Apps", "অনুমোদিত পড়ার অ্যাপ"),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        val count = settings.whitelistedPackages.size
+                        Text(
+                            text = if (count == 0) {
+                                bi(isBangla, "Full phone lock (0 apps allowed)", "সম্পূর্ণ ফোন লক (কোনো অ্যাপ অনুমোদিত নয়)")
+                            } else {
+                                bi(
+                                    isBangla,
+                                    "$count study app(s) allowed • Re-locks on exit",
+                                    "$count টি অ্যাপ অনুমোদিত • বের হলেই অটো লক"
+                                )
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Text(
+                    text = bi(isBangla, "Edit", "পরিবর্তন"),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
+
+        // Main Gradient Action Button
+        GradientGlassButton(
+            onClick = {
+                if (!permissionStatus.isCoreLockReady) {
+                    onOpenPermissions()
+                } else {
+                    onStartLock(selectedSubjectId, durationSeconds, strictness)
+                }
+            }
+        ) {
+            Icon(Icons.Rounded.Lock, contentDescription = null, tint = Color.White)
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = bi(
+                    isBangla,
+                    "Lock Phone for ${formatDurationSeconds(durationSeconds, false)}",
+                    "${formatDurationSeconds(durationSeconds, true)} এর জন্য ফোন লক করুন"
+                ),
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+
+    if (showAddSubjectDialog) {
+        var nameEn by remember { mutableStateOf("") }
+        var nameBn by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAddSubjectDialog = false },
+            title = { Text(bi(isBangla, "Add Study Subject", "নতুন বিষয় যোগ করুন")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = nameEn,
+                        onValueChange = { nameEn = it },
+                        label = { Text("Subject Name (English)") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = nameBn,
+                        onValueChange = { nameBn = it },
+                        label = { Text("বিষয়ের নাম (বাংলা - ঐচ্ছিক)") },
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = nameEn.isNotBlank(),
+                    onClick = {
+                        onAddSubject(nameEn, nameBn, 0xFF00796B)
+                        showAddSubjectDialog = false
+                    }
+                ) {
+                    Text(bi(isBangla, "Add", "যোগ করুন"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddSubjectDialog = false }) {
+                    Text(bi(isBangla, "Cancel", "বাতিল"))
+                }
+            }
+        )
+    }
+}
+

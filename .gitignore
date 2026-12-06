@@ -1,0 +1,30 @@
+# Gradle & Android build outputs
+.gradle/
+build/
+*/build/
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+
+# Local configuration & SDK paths
+local.properties
+
+# Android Studio / IntelliJ IDEA / Kotlin caches
+.idea/
+*.iml
+.kotlin/
+.cxx/
+captures/
+.externalNativeBuild/
+
+# Keystores & signing secrets
+*.jks
+*.keystore
+keystore.properties
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+
