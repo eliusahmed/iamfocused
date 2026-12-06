@@ -21,12 +21,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -271,100 +272,227 @@ fun PreLockCountdownDialog(
         onLockNow()
     }
 
+    val isDark = LocalIsDarkGlass.current
+    val titleColor = if (isDark) Color.White else Color(0xFF0F172A)
+    val accentTextColor = if (isDark) Color(0xFF5EEAD4) else Color(0xFF0F766E)
+    val subtitleColor = if (isDark) Color(0xFFB6C2CF) else Color(0xFF475569)
+    val ringTrackColor = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFF0F172A).copy(alpha = 0.10f)
+    val borderBrush = if (isDark) {
+        Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.24f),
+                Color(0xFF2DD4BF).copy(alpha = 0.48f),
+                Color.White.copy(alpha = 0.08f)
+            )
+        )
+    } else {
+        Brush.linearGradient(
+            colors = listOf(
+                Color.White,
+                Color(0xFF0D9488).copy(alpha = 0.35f),
+                Color(0xFF38BDF8).copy(alpha = 0.28f)
+            )
+        )
+    }
+
     Dialog(onDismissRequest = onCancel) {
-        GlassCard(
-            shape = RoundedCornerShape(26.dp),
-            accentTint = Color(0xFF2DD4BF),
-            highlighted = true,
-            modifier = Modifier.fillMaxWidth()
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            color = Color.Transparent,
+            border = BorderStroke(1.dp, borderBrush),
+            shadowElevation = 24.dp,
+            tonalElevation = 0.dp
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 22.dp, vertical = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Text(
-                    text = bi(isBangla, "Starting Focus Lock", "ফোকাস লক শুরু হচ্ছে"),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-
-                Text(
-                    text = "$subjectLabel • $durationLabel",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold
-                )
-
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(138.dp)
-                ) {
-                    val trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val stroke = 10.dp.toPx()
-                        drawArc(
-                            color = trackColor,
-                            startAngle = 0f,
-                            sweepAngle = 360f,
-                            useCenter = false,
-                            style = Stroke(width = stroke, cap = StrokeCap.Round)
-                        )
-                        drawArc(
-                            brush = Brush.sweepGradient(
-                                listOf(
-                                    Color(0xFF2DD4BF),
-                                    Color(0xFF38BDF8),
-                                    Color(0xFF818CF8),
-                                    Color(0xFF2DD4BF)
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    val w = size.width
+                    val h = size.height
+                    if (isDark) {
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0xF705070B),
+                                    Color(0xF70A121C),
+                                    Color(0xF706080E)
                                 )
+                            )
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(Color(0x382DD4BF), Color.Transparent),
+                                center = Offset(w * 0.20f, h * 0.16f),
+                                radius = w * 0.72f
                             ),
-                            startAngle = -90f,
-                            sweepAngle = 360f * ringProgress.value,
-                            useCenter = false,
-                            style = Stroke(width = stroke, cap = StrokeCap.Round)
+                            radius = w * 0.72f,
+                            center = Offset(w * 0.20f, h * 0.16f)
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(Color(0x30818CF8), Color.Transparent),
+                                center = Offset(w * 0.86f, h * 0.84f),
+                                radius = w * 0.70f
+                            ),
+                            radius = w * 0.70f,
+                            center = Offset(w * 0.86f, h * 0.84f)
+                        )
+                    } else {
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0xFAFFFFFF),
+                                    Color(0xFAF0F9F6),
+                                    Color(0xFAEEF4FB)
+                                )
+                            )
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(Color(0x2E34D399), Color.Transparent),
+                                center = Offset(w * 0.20f, h * 0.16f),
+                                radius = w * 0.72f
+                            ),
+                            radius = w * 0.72f,
+                            center = Offset(w * 0.20f, h * 0.16f)
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(Color(0x2638BDF8), Color.Transparent),
+                                center = Offset(w * 0.86f, h * 0.84f),
+                                radius = w * 0.70f
+                            ),
+                            radius = w * 0.70f,
+                            center = Offset(w * 0.86f, h * 0.84f)
                         )
                     }
-                    Text(
-                        text = "$secondsLeft",
-                        fontSize = 46.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
                 }
 
-                Text(
-                    text = bi(
-                        isBangla,
-                        "Get your books ready. Phone locks in ${secondsLeft}s.",
-                        "বই প্রস্তুত করুন। ${secondsLeft} সেকেন্ডে ফোন লক হবে।"
-                    ),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-
-                Spacer(Modifier.height(2.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 22.dp, vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = onCancel,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp)
+                    Text(
+                        text = bi(isBangla, "Starting Focus Lock", "ফোকাস লক শুরু হচ্ছে"),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = titleColor,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (isDark) Color(0xFF2DD4BF).copy(alpha = 0.14f)
+                                else Color(0xFF0D9488).copy(alpha = 0.10f)
+                            )
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
                     ) {
-                        Text(bi(isBangla, "Cancel", "বাতিল"))
+                        Text(
+                            text = "$subjectLabel • $durationLabel",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = accentTextColor,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center
+                        )
                     }
-                    Button(
-                        onClick = onLockNow,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp)
+
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(142.dp)
                     ) {
-                        Text(bi(isBangla, "Lock Now", "এখনই লক"))
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val stroke = 10.dp.toPx()
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        if (isDark) Color(0x242DD4BF) else Color(0x1C0D9488),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                            drawArc(
+                                color = ringTrackColor,
+                                startAngle = 0f,
+                                sweepAngle = 360f,
+                                useCenter = false,
+                                style = Stroke(width = stroke, cap = StrokeCap.Round)
+                            )
+                            drawArc(
+                                brush = Brush.sweepGradient(
+                                    listOf(
+                                        Color(0xFF2DD4BF),
+                                        Color(0xFF38BDF8),
+                                        Color(0xFF818CF8),
+                                        Color(0xFF2DD4BF)
+                                    )
+                                ),
+                                startAngle = -90f,
+                                sweepAngle = 360f * ringProgress.value,
+                                useCenter = false,
+                                style = Stroke(width = stroke, cap = StrokeCap.Round)
+                            )
+                        }
+                        Text(
+                            text = "$secondsLeft",
+                            fontSize = 48.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = titleColor
+                        )
+                    }
+
+                    Text(
+                        text = bi(
+                            isBangla,
+                            "Get your books ready. Phone locks in ${secondsLeft}s.",
+                            "বই প্রস্তুত করুন। ${secondsLeft} সেকেন্ডে ফোন লক হবে।"
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = subtitleColor,
+                        textAlign = TextAlign.Center
+                    )
+
+                    Spacer(Modifier.height(2.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = onCancel,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isDark) Color.White.copy(alpha = 0.24f) else Color(0xFF0F172A).copy(alpha = 0.20f)
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = titleColor)
+                        ) {
+                            Text(
+                                text = bi(isBangla, "Cancel", "বাতিল"),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                        GradientGlassButton(
+                            onClick = onLockNow,
+                            modifier = Modifier.weight(1f),
+                            height = 48.dp,
+                            shape = RoundedCornerShape(14.dp),
+                            padding = PaddingValues(horizontal = 12.dp)
+                        ) {
+                            Text(
+                                text = bi(isBangla, "Lock Now", "এখনই লক"),
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
