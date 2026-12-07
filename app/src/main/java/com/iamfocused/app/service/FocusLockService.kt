@@ -83,8 +83,17 @@ class FocusLockService : Service() {
             }
 
             ACTION_REASSERT_LOCK -> {
-                if (activeEndElapsedMs > SystemClock.elapsedRealtime() && !isPhoneCallActive()) {
-                    windowOverlay.show(activeSubjectLabel) { launchLockActivity() }
+                val showShield = intent.getBooleanExtra(EXTRA_SHOW_WINDOW_SHIELD, true)
+                val now = SystemClock.elapsedRealtime()
+                if (
+                    activeEndElapsedMs > now &&
+                    !isPhoneCallActive() &&
+                    now - lastOverlayLaunchMs >= REASSERT_COOLDOWN_MS
+                ) {
+                    lastOverlayLaunchMs = now
+                    if (showShield) {
+                        windowOverlay.show(activeSubjectLabel) { launchLockActivity() }
+                    }
                     launchLockActivity()
                 }
             }
@@ -198,7 +207,7 @@ class FocusLockService : Service() {
                     val fgPkg = queryForegroundPackage()
                     if (fgPkg != null && !isAllowedPackage(fgPkg)) {
                         val now = SystemClock.elapsedRealtime()
-                        if (now - lastOverlayLaunchMs > 380L) {
+                        if (now - lastOverlayLaunchMs >= REASSERT_COOLDOWN_MS) {
                             lastOverlayLaunchMs = now
                             repo.incrementBlockedAttempts()
                             serviceScope.launch {
@@ -268,9 +277,11 @@ class FocusLockService : Service() {
         if (!PermissionHelper.hasUsageStatsPermission(this)) return null
         val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
         val end = System.currentTimeMillis()
-        val begin = end - 15_000L
+        val begin = end - 20_000L
         val events = usm.queryEvents(begin, end)
         val event = UsageEvents.Event()
+        val whitelist = DeviceLockStateStore.readWhitelist(this)
+        val activeWhitelistedKeys = mutableSetOf<String>()
         var latestResumedPkg: String? = null
         var latestResumedTime = 0L
         var latestPausedPkg: String? = null
@@ -278,6 +289,8 @@ class FocusLockService : Service() {
 
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
+            val pkg = event.packageName ?: continue
+            val activityKey = "$pkg/${event.className ?: ""}"
             val isResume = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 event.eventType == UsageEvents.Event.ACTIVITY_RESUMED
             } else {
@@ -290,22 +303,38 @@ class FocusLockService : Service() {
                 @Suppress("DEPRECATION")
                 event.eventType == UsageEvents.Event.MOVE_TO_BACKGROUND
             }
-            if (isResume && event.timeStamp >= latestResumedTime) {
-                latestResumedTime = event.timeStamp
-                latestResumedPkg = event.packageName
-            } else if (isPause && event.timeStamp >= latestPausedTime) {
-                latestPausedTime = event.timeStamp
-                latestPausedPkg = event.packageName
+            val isStop = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                event.eventType == UsageEvents.Event.ACTIVITY_STOPPED
+
+            if (isResume) {
+                if (whitelist.contains(pkg)) {
+                    activeWhitelistedKeys.add(activityKey)
+                }
+                if (event.timeStamp >= latestResumedTime) {
+                    latestResumedTime = event.timeStamp
+                    latestResumedPkg = pkg
+                }
+            } else if (isPause || isStop) {
+                activeWhitelistedKeys.remove(activityKey)
+                if (isPause && event.timeStamp >= latestPausedTime) {
+                    latestPausedTime = event.timeStamp
+                    latestPausedPkg = pkg
+                }
             }
         }
 
-        // If user just exited a whitelisted app (e.g. Recents/gesture) without another app resuming yet,
-        // lock immediately after a 350ms grace for internal activity transitions.
-        val whitelist = DeviceLockStateStore.readWhitelist(this)
-        if (latestPausedTime > latestResumedTime &&
+        // Keep whitelisted app allowed while any of its activities stays resumed (handles internal A->B transitions)
+        if (latestResumedPkg != null && whitelist.contains(latestResumedPkg) && activeWhitelistedKeys.isNotEmpty()) {
+            return latestResumedPkg
+        }
+
+        // If user just exited a whitelisted app (e.g. Home/Recents/gesture) without another app resuming yet,
+        // lock immediately after a 450ms grace for internal activity transitions.
+        if (activeWhitelistedKeys.isEmpty() &&
+            latestPausedTime > latestResumedTime &&
             latestPausedPkg != null &&
             whitelist.contains(latestPausedPkg) &&
-            (end - latestPausedTime) > 350L
+            (end - latestPausedTime) > 450L
         ) {
             return EXITED_ALLOWED_APP_SENTINEL
         }
@@ -417,7 +446,9 @@ class FocusLockService : Service() {
         const val ACTION_LOCK_ENDED = "com.iamfocused.app.ACTION_LOCK_ENDED"
 
         private const val DIALER_GRACE_MS = 20_000L
+        private const val REASSERT_COOLDOWN_MS = 700L
         private const val EXITED_ALLOWED_APP_SENTINEL = "__EXITED_ALLOWED_APP__"
+        const val EXTRA_SHOW_WINDOW_SHIELD = "extra_show_window_shield"
 
         private val NEVER_ALLOW_PACKAGES = setOf(
             "com.android.settings",
@@ -500,9 +531,10 @@ class FocusLockService : Service() {
             context.startService(intent)
         }
 
-        fun reassertLock(context: Context) {
+        fun reassertLock(context: Context, showWindowShield: Boolean = true) {
             val intent = Intent(context, FocusLockService::class.java).apply {
                 action = ACTION_REASSERT_LOCK
+                putExtra(EXTRA_SHOW_WINDOW_SHIELD, showWindowShield)
             }
             runCatching { context.startService(intent) }
         }

@@ -6,7 +6,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -108,10 +111,24 @@ class LockOverlayActivity : ComponentActivity() {
     private var isLockSessionActive = false
 
     @Volatile
-    private var allowingDialer = false
+    private var allowExternalSwitchUntilElapsedMs = 0L
 
     @Volatile
     private var isInternalDialogOpen = false
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val pendingFocusReassertRunnable = Runnable {
+        if (
+            !hasWindowFocus() &&
+            !isInternalDialogOpen &&
+            !isExternalSwitchAllowed() &&
+            isLockSessionActive &&
+            !isFinishing
+        ) {
+            closeSystemDialogsLegacy()
+            reassertIfLeavingInteractively(showWindowShield = false)
+        }
+    }
 
     private val lockEndedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -161,13 +178,15 @@ class LockOverlayActivity : ComponentActivity() {
                     onDialogStateChanged = { open -> isInternalDialogOpen = open },
                     onLaunchStudyApp = { pkg ->
                         packageManager.getLaunchIntentForPackage(pkg)?.let { launchIntent ->
-                            allowingDialer = true
+                            allowExternalSwitchUntilElapsedMs = SystemClock.elapsedRealtime() + EXTERNAL_SWITCH_GRACE_MS
+                            cancelPendingFocusReassert()
                             launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             runCatching { startActivity(launchIntent) }
                         }
                     },
                     onEmergencyCall = { phoneNumber ->
-                        allowingDialer = true
+                        allowExternalSwitchUntilElapsedMs = SystemClock.elapsedRealtime() + EXTERNAL_SWITCH_GRACE_MS
+                        cancelPendingFocusReassert()
                         FocusLockService.grantDialerGrace(this)
                         PermissionHelper.launchEmergencyDialer(this, phoneNumber)
                     },
@@ -184,44 +203,49 @@ class LockOverlayActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        allowingDialer = false
+        allowExternalSwitchUntilElapsedMs = 0L
+        cancelPendingFocusReassert()
         applyImmersiveLockBars()
         if (isLockSessionActive && !FocusLockService.isRunning) {
             runCatching { FocusLockService.resumeLock(this) }
         }
-        FocusLockService.notifyOverlayVisible(this)
+        if (hasWindowFocus()) {
+            FocusLockService.notifyOverlayVisible(this)
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
+            cancelPendingFocusReassert()
             applyImmersiveLockBars()
-        } else if (!isInternalDialogOpen) {
-            // Fires immediately when user opens Recents or pulls down Quick Settings
-            closeSystemDialogsLegacy()
-            reassertIfLeavingInteractively()
-        }
-    }
-
-    override fun onPause() {
-        super.onPause()
-        if (!isInternalDialogOpen) {
-            reassertIfLeavingInteractively()
+            FocusLockService.notifyOverlayVisible(this)
+        } else if (!isInternalDialogOpen && !isExternalSwitchAllowed() && isLockSessionActive && !isFinishing) {
+            // Debounce transient focus dips (gesture edges, system bar/shade touch) to prevent show/hide flicker loops
+            mainHandler.removeCallbacks(pendingFocusReassertRunnable)
+            mainHandler.postDelayed(pendingFocusReassertRunnable, FOCUS_LOSS_DEBOUNCE_MS)
         }
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        reassertIfLeavingInteractively()
+        cancelPendingFocusReassert()
+        reassertIfLeavingInteractively(showWindowShield = true)
     }
 
     override fun onStop() {
         super.onStop()
-        val wasDialerLaunch = allowingDialer
-        allowingDialer = false
-        if (!wasDialerLaunch) {
-            reassertIfLeavingInteractively()
+        cancelPendingFocusReassert()
+        if (!isExternalSwitchAllowed()) {
+            reassertIfLeavingInteractively(showWindowShield = true)
         }
+    }
+
+    private fun isExternalSwitchAllowed(): Boolean =
+        SystemClock.elapsedRealtime() < allowExternalSwitchUntilElapsedMs
+
+    private fun cancelPendingFocusReassert() {
+        mainHandler.removeCallbacks(pendingFocusReassertRunnable)
     }
 
     private fun applyImmersiveLockBars() {
@@ -237,18 +261,24 @@ class LockOverlayActivity : ComponentActivity() {
         }
     }
 
-    private fun reassertIfLeavingInteractively() {
-        if (!isLockSessionActive || allowingDialer || isFinishing) return
+    private fun reassertIfLeavingInteractively(showWindowShield: Boolean) {
+        if (!isLockSessionActive || isInternalDialogOpen || isExternalSwitchAllowed() || isFinishing) return
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         if (pm.isInteractive) {
-            FocusLockService.reassertLock(this)
+            FocusLockService.reassertLock(this, showWindowShield = showWindowShield)
         }
     }
 
     override fun onDestroy() {
+        cancelPendingFocusReassert()
         soundPlayer.stop()
         runCatching { unregisterReceiver(lockEndedReceiver) }
         super.onDestroy()
+    }
+
+    private companion object {
+        private const val EXTERNAL_SWITCH_GRACE_MS = 2_500L
+        private const val FOCUS_LOSS_DEBOUNCE_MS = 220L
     }
 }
 
