@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.iamfocused.app.data.repository.StatsSnapshot
@@ -117,7 +118,7 @@ fun StatsScreen(
             Text(
                 text = bi(
                     isBangla,
-                    "Daily goal: ${formatDurationMinutes(settings.dailyGoalMinutes, true)} • All time: ${formatDurationMinutes(stats.totalMinutes, true)}",
+                    "Daily goal: ${formatDurationMinutes(settings.dailyGoalMinutes, false)} • All time: ${formatDurationMinutes(stats.totalMinutes, false)}",
                     "দৈনিক লক্ষ্য: ${formatDurationMinutes(settings.dailyGoalMinutes, true)} • সর্বমোট: ${formatDurationMinutes(stats.totalMinutes, true)}"
                 ),
                 style = MaterialTheme.typography.bodyMedium,
@@ -157,7 +158,7 @@ fun StatsScreen(
                 value = formatDurationMinutes(period.totalMinutes, isBangla),
                 sublabel = bi(
                     isBangla,
-                    "Avg ${formatDurationMinutes(avgSessionMins, true)} / session",
+                    "Avg ${formatDurationMinutes(avgSessionMins, false)} / session",
                     "গড় ${formatDurationMinutes(avgSessionMins, true)} / সেশন"
                 ),
                 accentTint = Color(0xFF2DD4BF),
@@ -264,7 +265,7 @@ fun StatsScreen(
                             verticalArrangement = Arrangement.Bottom
                         ) {
                             Text(
-                                text = if (point.totalMinutes >= 60) "${point.totalMinutes / 60}h" else "${point.totalMinutes}m",
+                                text = formatCompactBarValue(point.totalMinutes, isBangla),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (point.totalMinutes > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1
@@ -360,6 +361,69 @@ fun StatsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
+                    val chartSubjects = period.subjectBreakdown.take(7)
+                    val maxSubjectMins = chartSubjects.maxOf { it.totalMinutes }.coerceAtLeast(1)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(132.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        chartSubjects.forEach { item ->
+                            val barColor = Color(item.colorHex)
+                            val barFraction = (item.totalMinutes.toFloat() / maxSubjectMins.toFloat()).coerceIn(0f, 1f)
+                            val rawName = if (isBangla) item.nameBn else item.nameEn
+                            val shortLabel = rawName.split(" ").firstOrNull().orEmpty().take(7)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Bottom
+                            ) {
+                                Text(
+                                    text = formatCompactBarValue(item.totalMinutes, isBangla),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .width(20.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+                                    contentAlignment = Alignment.BottomCenter
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .fillMaxHeight(barFraction.coerceAtLeast(0.08f))
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    listOf(barColor, barColor.copy(alpha = 0.65f))
+                                                )
+                                            )
+                                    )
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = shortLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+
                     val totalRangeMins = period.subjectBreakdown.sumOf { it.totalMinutes }.coerceAtLeast(1)
                     period.subjectBreakdown.forEach { item ->
                         val sharePct = ((item.totalMinutes * 100f) / totalRangeMins).toInt().coerceIn(0, 100)
@@ -634,5 +698,13 @@ private fun KpiCard(
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+}
+
+private fun formatCompactBarValue(minutes: Int, isBangla: Boolean): String {
+    return if (minutes >= 60) {
+        if (isBangla) "${minutes / 60}ঘ" else "${minutes / 60}h"
+    } else {
+        if (isBangla) "${minutes}মি" else "${minutes}m"
     }
 }

@@ -24,9 +24,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Tune
@@ -86,6 +89,7 @@ fun FocusScreen(
     todayMinutes: Int,
     streakDays: Int,
     permissionStatus: PermissionStatus,
+    onOpenStats: () -> Unit,
     onOpenPermissions: () -> Unit,
     onOpenWhitelist: () -> Unit,
     onAddSubject: (String, String, Long) -> Unit,
@@ -103,6 +107,7 @@ fun FocusScreen(
     var strictness by remember(settings.defaultStrictness) {
         mutableStateOf(settings.defaultStrictness)
     }
+    var subjectsExpanded by remember { mutableStateOf(false) }
     var showAddSubjectDialog by remember { mutableStateOf(false) }
 
     fun syncInputsFromSeconds(totalSec: Long) {
@@ -143,8 +148,9 @@ fun FocusScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Daily Progress + Streak Glass Hero Card
+        // Daily Progress + Streak Glass Hero Card (tap to open Stats)
         GlassCard(
+            onClick = onOpenStats,
             accentTint = Color(0xFF2DD4BF),
             highlighted = true
         ) {
@@ -156,11 +162,20 @@ fun FocusScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = bi(isBangla, "Today's Focus", "আজকের পড়া"),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = bi(isBangla, "Today's Focus", "আজকের পড়া"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                     Text(
                         text = "${formatDurationMinutes(todayMinutes, isBangla)} / ${formatDurationMinutes(settings.dailyGoalMinutes, isBangla)}",
                         style = MaterialTheme.typography.headlineMedium,
@@ -268,8 +283,12 @@ fun FocusScreen(
             }
         }
 
-        // Modern 2-Column Non-Scrolling Subject Grid
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Compact 2-Column Subject Grid (2 rows visible, rest foldable)
+        val primarySubjects = subjects.take(4)
+        val extraSubjects = subjects.drop(4)
+        val selectedInExtra = extraSubjects.firstOrNull { it.id == selectedSubjectId }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -282,66 +301,103 @@ fun FocusScreen(
                 TextButton(
                     onClick = { showAddSubjectDialog = true },
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                    modifier = Modifier.height(32.dp)
+                    modifier = Modifier.height(30.dp)
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(bi(isBangla, "Add Subject", "নতুন বিষয়"), style = MaterialTheme.typography.labelLarge)
+                    Text(bi(isBangla, "Add Subject", "নতুন বিষয়"), style = MaterialTheme.typography.labelMedium)
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                subjects.chunked(2).forEach { rowSubjects ->
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                primarySubjects.chunked(2).forEach { rowSubjects ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         rowSubjects.forEach { subject ->
-                            val selected = subject.id == selectedSubjectId
-                            val accent = Color(subject.colorHex)
-                            GlassCard(
+                            SubjectGridTile(
+                                subject = subject,
+                                selected = subject.id == selectedSubjectId,
+                                isBangla = isBangla,
                                 onClick = { selectedSubjectId = subject.id },
-                                shape = RoundedCornerShape(14.dp),
-                                accentTint = accent,
-                                highlighted = selected,
                                 modifier = Modifier.weight(1f)
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 11.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(10.dp)
-                                            .clip(CircleShape)
-                                            .background(accent)
-                                    )
-                                    Text(
-                                        text = if (isBangla) subject.nameBn else subject.nameEn,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (selected) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.CheckCircle,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-                            }
+                            )
                         }
                         if (rowSubjects.size == 1) {
                             Spacer(Modifier.weight(1f))
                         }
                     }
+                }
+            }
+
+            if (extraSubjects.isNotEmpty()) {
+                AnimatedVisibility(visible = subjectsExpanded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        extraSubjects.chunked(2).forEach { rowSubjects ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowSubjects.forEach { subject ->
+                                    SubjectGridTile(
+                                        subject = subject,
+                                        selected = subject.id == selectedSubjectId,
+                                        isBangla = isBangla,
+                                        onClick = { selectedSubjectId = subject.id },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (rowSubjects.size == 1) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                        .clickable { subjectsExpanded = !subjectsExpanded }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val toggleText = if (subjectsExpanded) {
+                        bi(isBangla, "Show fewer subjects", "কম বিষয় দেখুন")
+                    } else if (selectedInExtra != null) {
+                        val selName = if (isBangla) selectedInExtra.nameBn else selectedInExtra.nameEn
+                        bi(
+                            isBangla,
+                            "Show ${extraSubjects.size} more • Selected: $selName",
+                            "আরো ${extraSubjects.size}টি দেখুন • নির্বাচিত: $selName"
+                        )
+                    } else {
+                        bi(
+                            isBangla,
+                            "Show ${extraSubjects.size} more subjects",
+                            "আরো ${extraSubjects.size}টি বিষয় দেখুন"
+                        )
+                    }
+                    Text(
+                        text = toggleText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = if (subjectsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
@@ -705,6 +761,55 @@ fun FocusScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun SubjectGridTile(
+    subject: SubjectEntity,
+    selected: Boolean,
+    isBangla: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = Color(subject.colorHex)
+    GlassCard(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        accentTint = accent,
+        highlighted = selected,
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(accent)
+            )
+            Text(
+                text = if (isBangla) subject.nameBn else subject.nameEn,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+        }
     }
 }
 

@@ -290,6 +290,10 @@ class MainActivity : ComponentActivity() {
                                         todayMinutes = todayMinutes,
                                         streakDays = stats.streakDays,
                                         permissionStatus = permissionStatus,
+                                        onOpenStats = {
+                                            selectedTab = 2
+                                            pickRandomQuote()
+                                        },
                                         onOpenPermissions = { showPermissions = true },
                                         onOpenWhitelist = { showWhitelistSheet = true },
                                         onAddSubject = viewModel::addCustomSubject,
