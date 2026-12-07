@@ -451,7 +451,7 @@ fun SettingsScreen(
                         onClick = {
                             val tgIntent = Intent(
                                 Intent.ACTION_VIEW,
-                                Uri.parse("https://t.me/+3cCj1_xEXyU2ZDE1")
+                                Uri.parse("https://t.me/IamFocusedNow")
                             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             runCatching { context.startActivity(tgIntent) }.onFailure {
                                 Toast.makeText(

@@ -11,7 +11,7 @@ A distraction-free Android study lock & focus companion built for **BCS** and co
 
 ## Developer & Community
 - **Developer**: [Elius Ahmed](https://github.com/eliusahmed)
-- **Telegram Group**: [Join Community](https://t.me/+3cCj1_xEXyU2ZDE1)
+- **Telegram Group**: [t.me/IamFocusedNow](https://t.me/IamFocusedNow)
 
 ## Tech Stack
 - Kotlin + Jetpack Compose + Material 3
