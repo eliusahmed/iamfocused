@@ -2,7 +2,15 @@
 
 All notable changes to **I Am Focused** (`com.iamfocused.app`) are documented in this file.
 
-## [1.0.0] - 2026-12-07
+## [1.0.2] - 2026-12-07
+
+### Fixes & Stability
+- Bumped app version to `1.0.2` (`versionCode = 2`).
+- Eliminated overlay/activity ping-pong loops during notifications, Recents, and external app launches by capping relaunch attempts (`MAX_REASSERT_ATTEMPTS = 2`), adding `hasSettledFocus` hysteresis (`320ms`), updating the live countdown timer in-place inside `LockWindowOverlay`, and dropping `FLAG_ACTIVITY_REORDER_TO_FRONT` / transition animations.
+- Reinforced immersive fullscreen lock bars (`android:windowFullscreen=true` + `OnApplyWindowInsetsListener` re-hide + `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`) and tuned QS-stop watchdog recovery from `12s` to `8s`.
+- Returned cleanly to `MainActivity` when a lock timer completes or is unlocked early from the lock screen (avoiding dismissing to the Home screen and preventing stale-flow bounce).
+
+## [1.0.1] - 2026-12-07
 
 ### Highlights & Added
 - **Focus Lock Engine**: Play-Store-compliant phone locking using Foreground Service (`specialUse`), `SYSTEM_ALERT_WINDOW`, `PACKAGE_USAGE_STATS`, Direct-Boot `DeviceLockStateStore`, and `AlarmManager` + `JobScheduler` watchdogs that survive device reboots and background kills.
