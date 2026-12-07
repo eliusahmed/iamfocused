@@ -91,6 +91,7 @@ class FocusLockService : Service() {
             }
             val now = SystemClock.elapsedRealtime()
             if (activeEndElapsedMs <= now) return
+            LockWatchdogScheduler.scheduleNext(this@FocusLockService)
             if (!LockOverlayActivity.isActivityStarted &&
                 lastConfirmedAllowedExternalPkg == null &&
                 !isPhoneCallActive() &&

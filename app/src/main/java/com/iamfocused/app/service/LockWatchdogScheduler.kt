@@ -13,7 +13,7 @@ object LockWatchdogScheduler {
 
     const val ACTION_WATCHDOG_TICK = "com.iamfocused.app.ACTION_WATCHDOG_TICK"
     private const val FAST_RECOVERY_MS = 1_500L
-    private const val ACTIVE_WATCHDOG_MS = 45_000L
+    private const val ACTIVE_WATCHDOG_MS = 8_000L
     private const val IDLE_SCREEN_OFF_WATCHDOG_MS = 120_000L
     private const val WATCHDOG_REQ_CODE = 4788
     private const val SHOW_LOCK_REQ_CODE = 4789
@@ -35,9 +35,9 @@ object LockWatchdogScheduler {
             true
         }
 
-        // Use exact AlarmClock only for urgent kill recovery; use low-drain idle-aware alarms while service is healthy
-        val urgentRecovery = delayMs != null || !FocusLockService.isRunning
-        if (urgentRecovery && canExact) {
+        // Always use setAlarmClock when permitted so Android 12+ preserves background FGS & BAL exemption
+        // even if the OS kills FocusLockService without invoking onDestroy().
+        if (canExact) {
             val showLockIntent = Intent(context, LockOverlayActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             }
@@ -75,7 +75,7 @@ object LockWatchdogScheduler {
         if (!um.isUserUnlocked) return
 
         val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-        if (pm.isInteractive && !LockOverlayActivity.isActivityStarted) {
+        if (pm.isInteractive && !LockOverlayActivity.hasSettledFocus) {
             runCatching { context.startActivity(buildLockOverlayIntent(context)) }
         }
         runCatching { FocusLockService.resumeLock(context) }

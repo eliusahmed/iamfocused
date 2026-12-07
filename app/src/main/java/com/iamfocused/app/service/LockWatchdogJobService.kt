@@ -37,8 +37,8 @@ class LockWatchdogJobService : JobService() {
 
         fun schedule(
             context: Context,
-            minLatencyMs: Long = 35_000L,
-            deadlineMs: Long = 55_000L
+            minLatencyMs: Long = 12_000L,
+            deadlineMs: Long = 20_000L
         ) {
             val js = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
             val info = JobInfo.Builder(
