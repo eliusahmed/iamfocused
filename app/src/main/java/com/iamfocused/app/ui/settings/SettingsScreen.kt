@@ -1,5 +1,6 @@
 package com.iamfocused.app.ui.settings
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -449,21 +450,15 @@ fun SettingsScreen(
                         ),
                         trailingText = bi(isBangla, "Join", "যুক্ত হোন"),
                         onClick = {
-                            val tgIntent = Intent(
-                                Intent.ACTION_VIEW,
-                                Uri.parse("https://t.me/IamFocusedNow")
-                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            runCatching { context.startActivity(tgIntent) }.onFailure {
-                                Toast.makeText(
-                                    context,
-                                    bi(
-                                        isBangla,
-                                        "No app found to open Telegram link",
-                                        "লিংক খোলার কোনো অ্যাপ পাওয়া যায়নি"
-                                    ),
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
+                            openExternalUrl(
+                                context = context,
+                                url = "https://t.me/IamFocusedNow",
+                                errorMessage = bi(
+                                    isBangla,
+                                    "No app found to open Telegram link",
+                                    "লিংক খোলার কোনো অ্যাপ পাওয়া যায়নি"
+                                )
+                            )
                         }
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
@@ -474,21 +469,15 @@ fun SettingsScreen(
                         subtitle = "github.com/eliusahmed/iamfocused",
                         trailingText = bi(isBangla, "Open", "খুলুন"),
                         onClick = {
-                            val ghIntent = Intent(
-                                Intent.ACTION_VIEW,
-                                Uri.parse("https://github.com/eliusahmed/iamfocused")
-                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            runCatching { context.startActivity(ghIntent) }.onFailure {
-                                Toast.makeText(
-                                    context,
-                                    bi(
-                                        isBangla,
-                                        "No browser found to open link",
-                                        "লিংক খোলার কোনো ব্রাউজার পাওয়া যায়নি"
-                                    ),
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
+                            openExternalUrl(
+                                context = context,
+                                url = "https://github.com/eliusahmed/iamfocused",
+                                errorMessage = bi(
+                                    isBangla,
+                                    "No browser found to open link",
+                                    "লিংক খোলার কোনো ব্রাউজার পাওয়া যায়নি"
+                                )
+                            )
                         }
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
@@ -691,6 +680,14 @@ private fun SettingsInfoRow(
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.primary
         )
+    }
+}
+
+private fun openExternalUrl(context: Context, url: String, errorMessage: String) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }.onFailure {
+        Toast.makeText(context, errorMessage, Toast.LENGTH_SHORT).show()
     }
 }
 

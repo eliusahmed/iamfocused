@@ -6,7 +6,6 @@ import android.content.Intent
 import android.os.UserManager
 import com.iamfocused.app.FocusedApp
 import com.iamfocused.app.data.local.prefs.DeviceLockStateStore
-import com.iamfocused.app.ui.lockscreen.LockOverlayActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -54,14 +53,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 if (active.isLocked && active.endAtMs > System.currentTimeMillis()) {
                     LockWatchdogScheduler.scheduleNext(context, delayMs = 2_000L)
                     LockWatchdogJobService.schedule(context)
-                    val lockIntent = Intent(context, LockOverlayActivity::class.java).apply {
-                        addFlags(
-                            Intent.FLAG_ACTIVITY_NEW_TASK or
-                                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
-                                Intent.FLAG_ACTIVITY_SINGLE_TOP
-                        )
-                    }
-                    runCatching { context.startActivity(lockIntent) }
+                    runCatching { context.startActivity(LockWatchdogScheduler.buildLockOverlayIntent(context)) }
                     runCatching { FocusLockService.resumeLock(context) }
                 } else if (active.isLocked || dpState.isLocked) {
                     repo.finishLockSession(completedNaturally = true)

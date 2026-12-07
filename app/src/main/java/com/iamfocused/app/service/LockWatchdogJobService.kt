@@ -6,11 +6,7 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
-import android.os.PowerManager
-import android.os.UserManager
 import com.iamfocused.app.data.local.prefs.DeviceLockStateStore
-import com.iamfocused.app.ui.lockscreen.LockOverlayActivity
 
 /**
  * Persisted JobScheduler backup watchdog. Runs across device reboots and
@@ -23,31 +19,14 @@ class LockWatchdogJobService : JobService() {
         val now = System.currentTimeMillis()
         if (!state.isLocked || state.endAtMs <= now) {
             DeviceLockStateStore.clear(this)
-            cancel(this)
+            LockWatchdogScheduler.cancel(this)
             return false
         }
 
         // Re-arm alarm watchdog and next job check
         LockWatchdogScheduler.scheduleNext(this)
         schedule(this)
-
-        if (!FocusLockService.isRunning) {
-            val um = getSystemService(Context.USER_SERVICE) as UserManager
-            if (um.isUserUnlocked) {
-                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-                if (pm.isInteractive && !LockOverlayActivity.isForegroundVisible) {
-                    val lockIntent = Intent(this, LockOverlayActivity::class.java).apply {
-                        addFlags(
-                            Intent.FLAG_ACTIVITY_NEW_TASK or
-                                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
-                                Intent.FLAG_ACTIVITY_SINGLE_TOP
-                        )
-                    }
-                    runCatching { startActivity(lockIntent) }
-                }
-                runCatching { FocusLockService.resumeLock(this) }
-            }
-        }
+        LockWatchdogScheduler.ensureLockActive(this)
         return false
     }
 
@@ -75,4 +54,3 @@ class LockWatchdogJobService : JobService() {
         }
     }
 }
-

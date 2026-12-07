@@ -79,9 +79,6 @@ interface TimeSlotDao {
 
 @Dao
 interface FocusSessionDao {
-    @Query("SELECT * FROM focus_sessions ORDER BY startedAtMs DESC LIMIT :limit")
-    fun observeRecentSessions(limit: Int = 30): Flow<List<FocusSessionEntity>>
-
     @Query("SELECT * FROM focus_sessions WHERE dateEpochDay >= :fromEpochDay ORDER BY startedAtMs DESC")
     fun observeSessionsSince(fromEpochDay: Long): Flow<List<FocusSessionEntity>>
 

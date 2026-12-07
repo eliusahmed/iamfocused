@@ -5,6 +5,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.PowerManager
+import android.os.UserManager
 import com.iamfocused.app.ui.lockscreen.LockOverlayActivity
 
 object LockWatchdogScheduler {
@@ -46,6 +48,27 @@ object LockWatchdogScheduler {
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         am.cancel(buildWatchdogPendingIntent(context))
         LockWatchdogJobService.cancel(context)
+    }
+
+    fun buildLockOverlayIntent(context: Context): Intent =
+        Intent(context, LockOverlayActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            )
+        }
+
+    fun ensureLockActive(context: Context) {
+        if (FocusLockService.isRunning) return
+        val um = context.getSystemService(Context.USER_SERVICE) as UserManager
+        if (!um.isUserUnlocked) return
+
+        val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (pm.isInteractive && !LockOverlayActivity.isForegroundVisible) {
+            runCatching { context.startActivity(buildLockOverlayIntent(context)) }
+        }
+        runCatching { FocusLockService.resumeLock(context) }
     }
 
     private fun buildWatchdogPendingIntent(context: Context): PendingIntent {

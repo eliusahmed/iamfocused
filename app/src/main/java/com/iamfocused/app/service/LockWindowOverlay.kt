@@ -20,7 +20,6 @@ class LockWindowOverlay(private val context: Context) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var overlayView: LinearLayout? = null
     private var titleView: TextView? = null
-    private var subtitleView: TextView? = null
 
     fun show(subjectLabel: String, onReturnClick: () -> Unit) {
         if (!PermissionHelper.hasOverlayPermission(context)) return
@@ -83,7 +82,6 @@ class LockWindowOverlay(private val context: Context) {
             windowManager.addView(container, params)
             overlayView = container
             titleView = subjectTv
-            subtitleView = hintTv
         }
     }
 
@@ -92,7 +90,6 @@ class LockWindowOverlay(private val context: Context) {
         runCatching { windowManager.removeViewImmediate(view) }
         overlayView = null
         titleView = null
-        subtitleView = null
     }
 }
 

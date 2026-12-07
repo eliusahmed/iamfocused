@@ -76,8 +76,6 @@ class FocusRepository(
 
     suspend fun getSlotById(id: Long): TimeSlotEntity? = slotDao.getById(id)
 
-    suspend fun getSubjectById(id: Long): SubjectEntity? = subjectDao.getById(id)
-
     suspend fun startLockSession(
         subjectId: Long,
         slotId: Long?,
@@ -159,14 +157,11 @@ class FocusRepository(
         }
     }
 
-    fun observeFullStats(): Flow<StatsSnapshot> = observeStatsSince(69L, includeAllTime = true)
-
-    fun observeStatsSince(daysBack: Long, includeAllTime: Boolean = false): Flow<StatsSnapshot> {
+    fun observeFullStats(daysBack: Long = 69L): Flow<StatsSnapshot> {
         val today = LocalDate.now().toEpochDay()
         val fromHeatmapDay = today - daysBack
-        val queryFromDay = if (includeAllTime) 0L else fromHeatmapDay
         return combine(
-            sessionDao.observeSessionsSince(queryFromDay),
+            sessionDao.observeSessionsSince(0L),
             subjectsFlow,
             activeLockFlow
         ) { sessions, subjects, active ->
@@ -211,21 +206,16 @@ class FocusRepository(
             }
 
             StatsSnapshot(
-                todayMinutes = todayStats.totalMinutes,
-                weekMinutes = weekStats.totalMinutes,
-                monthMinutes = monthStats.totalMinutes,
                 totalMinutes = allTimeStats.totalMinutes,
                 streakDays = streakDays,
                 bestStreakDays = bestStreakDays,
                 totalBlockedAttempts = allTimeStats.blockedAttempts,
-                subjectBreakdown = monthStats.subjectBreakdown,
                 todayStats = todayStats,
                 weekStats = weekStats,
                 monthStats = monthStats,
                 allTimeStats = allTimeStats,
                 weeklyTrend = weeklyTrend,
                 dailyHeatmap = dailyPoints,
-                recentSessions = finished.take(20),
                 recentSessionSummaries = recentUi
             )
         }
@@ -479,21 +469,16 @@ data class RecentSessionSummary(
 )
 
 data class StatsSnapshot(
-    val todayMinutes: Int = 0,
-    val weekMinutes: Int = 0,
-    val monthMinutes: Int = 0,
     val totalMinutes: Int = 0,
     val streakDays: Int = 0,
     val bestStreakDays: Int = 0,
     val totalBlockedAttempts: Int = 0,
-    val subjectBreakdown: List<SubjectStudySummary> = emptyList(),
     val todayStats: PeriodStats = PeriodStats(),
     val weekStats: PeriodStats = PeriodStats(),
     val monthStats: PeriodStats = PeriodStats(),
     val allTimeStats: PeriodStats = PeriodStats(),
     val weeklyTrend: List<DailyStudyPoint> = emptyList(),
     val dailyHeatmap: List<DailyStudyPoint> = emptyList(),
-    val recentSessions: List<FocusSessionEntity> = emptyList(),
     val recentSessionSummaries: List<RecentSessionSummary> = emptyList()
 )
 

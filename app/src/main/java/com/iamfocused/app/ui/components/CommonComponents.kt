@@ -20,52 +20,36 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SelectableDates
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.iamfocused.app.domain.model.AppLanguage
-import com.iamfocused.app.domain.model.ThemeMode
-import com.iamfocused.app.domain.model.UserSettings
 import com.iamfocused.app.util.OemBatteryHelper
 import com.iamfocused.app.util.PermissionHelper
 import com.iamfocused.app.util.PermissionStatus
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-import java.time.temporal.ChronoUnit
 
 fun bi(isBangla: Boolean, en: String, bn: String): String = if (isBangla) bn else en
 
@@ -302,177 +286,6 @@ private fun PermissionRow(
                 }
             }
         }
-    }
-}
-
-@Composable
-fun SettingsDialog(
-    settings: UserSettings,
-    onUpdateExam: (String, Long) -> Unit,
-    onUpdateDailyGoal: (Int) -> Unit,
-    onSetLanguage: (AppLanguage) -> Unit,
-    onSetTheme: (ThemeMode) -> Unit,
-    onSetAutoDnd: (Boolean) -> Unit,
-    onOpenPermissions: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val isBangla = settings.language == AppLanguage.BANGLA
-    val today = remember { LocalDate.now() }
-    var examTitle by remember(settings.examTitle) { mutableStateOf(settings.examTitle) }
-    var selectedEpochDay by remember(settings.examEpochDay) { mutableLongStateOf(settings.examEpochDay) }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var goalMinutes by remember(settings.dailyGoalMinutes) { mutableIntStateOf(settings.dailyGoalMinutes) }
-
-    val selectedDate = LocalDate.ofEpochDay(selectedEpochDay)
-    val daysLeft = ChronoUnit.DAYS.between(today, selectedDate).coerceAtLeast(0L)
-    val dateFormatter = remember { DateTimeFormatter.ofPattern("dd MMM yyyy") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(bi(isBangla, "Study Settings", "পড়াশোনার সেটিংস")) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedTextField(
-                    value = examTitle,
-                    onValueChange = { examTitle = it },
-                    label = { Text(bi(isBangla, "Target Exam Name", "লক্ষ্য পরীক্ষার নাম")) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Card(
-                    onClick = { showDatePicker = true },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = bi(isBangla, "Exam Date", "পরীক্ষার তারিখ"),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = selectedDate.format(dateFormatter),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = bi(
-                                    isBangla,
-                                    "$daysLeft days left from today",
-                                    "আজ থেকে $daysLeft দিন বাকি"
-                                ),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Rounded.CalendarMonth,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-
-                Text(
-                    text = bi(
-                        isBangla,
-                        "Daily Focus Goal: ${formatDurationMinutes(goalMinutes, false)}",
-                        "দৈনিক লক্ষ্য: ${formatDurationMinutes(goalMinutes, true)}"
-                    ),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium
-                )
-                Slider(
-                    value = (goalMinutes / 30).toFloat(),
-                    onValueChange = { goalMinutes = it.toInt() * 30 },
-                    valueRange = 2f..28f
-                )
-
-                Text(bi(isBangla, "Language / ভাষা", "ভাষা / Language"), style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AppLanguage.entries.forEach { lang ->
-                        FilterChip(
-                            selected = settings.language == lang,
-                            onClick = { onSetLanguage(lang) },
-                            label = { Text(lang.displayName) }
-                        )
-                    }
-                }
-
-                Text(bi(isBangla, "Theme", "থিম"), style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ThemeMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = settings.themeMode == mode,
-                            onClick = { onSetTheme(mode) },
-                            label = { Text(mode.name.lowercase().replaceFirstChar { it.uppercase() }) }
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = bi(isBangla, "Auto DND on Quick Lock", "কুইক লকে অটো DND"),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Switch(
-                        checked = settings.autoDndQuickLock,
-                        onCheckedChange = onSetAutoDnd
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        onDismiss()
-                        onOpenPermissions()
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(bi(isBangla, "Check Permissions & Battery Guide", "অনুমতি ও ব্যাটারি গাইড"))
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = {
-                onUpdateExam(examTitle, selectedEpochDay)
-                onUpdateDailyGoal(goalMinutes)
-                onDismiss()
-            }) {
-                Text(bi(isBangla, "Save", "সংরক্ষণ"))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(bi(isBangla, "Cancel", "বাতিল"))
-            }
-        }
-    )
-
-    if (showDatePicker) {
-        ExamDatePickerDialog(
-            initialEpochDay = selectedEpochDay,
-            isBangla = isBangla,
-            onDateSelected = { pickedEpochDay ->
-                selectedEpochDay = pickedEpochDay
-                showDatePicker = false
-            },
-            onDismiss = { showDatePicker = false }
-        )
     }
 }
 
