@@ -21,6 +21,7 @@ import android.os.SystemClock
 import android.telecom.TelecomManager
 import androidx.core.app.NotificationCompat
 import com.iamfocused.app.FocusedApp
+import com.iamfocused.app.MainActivity
 import com.iamfocused.app.R
 import com.iamfocused.app.data.local.prefs.DeviceLockStateStore
 import com.iamfocused.app.domain.model.StrictnessLevel
@@ -158,7 +159,8 @@ class FocusLockService : Service() {
             }
 
             ACTION_STOP_EARLY -> {
-                stopLockSession(completedNaturally = false)
+                val returnToApp = intent.getBooleanExtra(EXTRA_RETURN_TO_APP, true)
+                stopLockSession(completedNaturally = false, returnToApp = returnToApp)
             }
 
             null -> {
@@ -347,7 +349,11 @@ class FocusLockService : Service() {
         }
     }
 
-    private fun stopLockSession(completedNaturally: Boolean) {
+    private fun stopLockSession(completedNaturally: Boolean, returnToApp: Boolean? = null) {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val shouldReturnToApp = returnToApp ?: (
+            pm.isInteractive && (LockOverlayActivity.isActivityStarted || windowOverlay.isShowing())
+            )
         isRunning = false
         activeEndAtMs = 0L
         activeEndElapsedMs = 0L
@@ -360,7 +366,21 @@ class FocusLockService : Service() {
             val previous = repo.finishLockSession(completedNaturally)
             restoreDnd(previous.previousDndFilter)
             FocusWidgetProvider.requestUpdate(this@FocusLockService)
-            sendBroadcast(Intent(ACTION_LOCK_ENDED).setPackage(packageName))
+            if (shouldReturnToApp) {
+                val mainIntent = Intent(this@FocusLockService, MainActivity::class.java).apply {
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    )
+                }
+                runCatching { startActivity(mainIntent) }
+            }
+            sendBroadcast(
+                Intent(ACTION_LOCK_ENDED)
+                    .setPackage(packageName)
+                    .putExtra(EXTRA_RETURN_TO_APP, shouldReturnToApp)
+            )
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
@@ -609,6 +629,7 @@ class FocusLockService : Service() {
         private const val SYSTEMUI_PACKAGE = "com.android.systemui"
         private const val EXITED_ALLOWED_APP_SENTINEL = "__EXITED_ALLOWED_APP__"
         const val EXTRA_SHOW_WINDOW_SHIELD = "extra_show_window_shield"
+        const val EXTRA_RETURN_TO_APP = "extra_return_to_app"
 
         private val NEVER_ALLOW_PACKAGES = setOf(
             "com.android.settings",
@@ -692,9 +713,10 @@ class FocusLockService : Service() {
             context.startForegroundService(intent)
         }
 
-        fun stopEarly(context: Context) {
+        fun stopEarly(context: Context, returnToApp: Boolean = true) {
             val intent = Intent(context, FocusLockService::class.java).apply {
                 action = ACTION_STOP_EARLY
+                putExtra(EXTRA_RETURN_TO_APP, returnToApp)
             }
             context.startService(intent)
         }

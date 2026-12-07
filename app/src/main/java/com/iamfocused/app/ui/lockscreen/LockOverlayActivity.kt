@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iamfocused.app.FocusedApp
+import com.iamfocused.app.MainActivity
 import com.iamfocused.app.data.local.prefs.DeviceLockStateStore
 import com.iamfocused.app.domain.model.ActiveLockState
 import com.iamfocused.app.domain.model.AppLanguage
@@ -135,7 +136,11 @@ class LockOverlayActivity : ComponentActivity() {
     private val lockEndedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == FocusLockService.ACTION_LOCK_ENDED) {
+                val shouldReturn = intent.getBooleanExtra(FocusLockService.EXTRA_RETURN_TO_APP, isActivityStarted)
                 isLockSessionActive = false
+                if (shouldReturn) {
+                    returnToMainApp()
+                }
                 finish()
             }
         }
@@ -175,9 +180,12 @@ class LockOverlayActivity : ComponentActivity() {
                 isLockSessionActive = activeLock.isLocked && activeLock.endAtMs > System.currentTimeMillis()
                 isLockdownSession = activeLock.strictness == StrictnessLevel.LOCKDOWN
                 if (!activeLock.isLocked && activeLock.endAtMs == 0L) {
-                    delay(400L)
-                    if (!repo.getActiveLock().isLocked) {
+                    delay(500L)
+                    if (!isFinishing && !repo.getActiveLock().isLocked) {
                         isLockSessionActive = false
+                        if (isActivityStarted) {
+                            returnToMainApp()
+                        }
                         finish()
                     }
                 }
@@ -207,8 +215,18 @@ class LockOverlayActivity : ComponentActivity() {
                     onUnlockConfirmed = {
                         isLockSessionActive = false
                         soundPlayer.stop()
-                        FocusLockService.stopEarly(this)
-                        finish()
+                        if (FocusLockService.isRunning) {
+                            FocusLockService.stopEarly(this, returnToApp = true)
+                            mainHandler.postDelayed({
+                                if (!isFinishing) {
+                                    returnToMainApp()
+                                    finish()
+                                }
+                            }, 600L)
+                        } else {
+                            returnToMainApp()
+                            finish()
+                        }
                     }
                 )
             }
@@ -290,6 +308,17 @@ class LockOverlayActivity : ComponentActivity() {
 
     private fun cancelPendingFocusHandlers() {
         mainHandler.removeCallbacks(settledFocusNotifyRunnable)
+    }
+
+    private fun returnToMainApp() {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            )
+        }
+        runCatching { startActivity(intent) }
     }
 
     private fun applyImmersiveLockBars() {

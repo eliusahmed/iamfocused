@@ -53,6 +53,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.iamfocused.app.data.local.prefs.DeviceLockStateStore
 import com.iamfocused.app.domain.model.AppLanguage
 import com.iamfocused.app.domain.model.StrictnessLevel
 import com.iamfocused.app.ui.MainViewModel
@@ -138,13 +139,16 @@ class MainActivity : ComponentActivity() {
 
             // Hide from Recents and redirect straight to LockOverlayActivity while a lock session is active
             LaunchedEffect(activeLock.isLocked, activeLock.endAtMs) {
-                val lockedNow = activeLock.isLocked && activeLock.endAtMs > System.currentTimeMillis()
+                val dpLocked = DeviceLockStateStore.read(context).isLocked
+                val lockedNow = activeLock.isLocked &&
+                    activeLock.endAtMs > System.currentTimeMillis() &&
+                    dpLocked
                 val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
                 am.appTasks.forEach { it.setExcludeFromRecents(lockedNow) }
                 if (lockedNow) {
                     startActivity(
                         Intent(this@MainActivity, LockOverlayActivity::class.java)
-                            .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                            .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_ANIMATION)
                     )
                 }
             }
