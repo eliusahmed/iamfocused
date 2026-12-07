@@ -123,16 +123,10 @@ class LockOverlayActivity : ComponentActivity() {
     private var isInternalDialogOpen = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val pendingFocusReassertRunnable = Runnable {
-        if (
-            !hasWindowFocus() &&
-            !isInternalDialogOpen &&
-            !isExternalSwitchAllowed() &&
-            isLockSessionActive &&
-            !isFinishing
-        ) {
-            closeSystemDialogsLegacy()
-            reassertIfLeavingInteractively(showWindowShield = false)
+    private val settledFocusNotifyRunnable = Runnable {
+        if (hasWindowFocus() && isActivityStarted && isForegroundVisible && isLockSessionActive && !isFinishing) {
+            hasSettledFocus = true
+            FocusLockService.notifyOverlayVisible(this)
         }
     }
 
@@ -190,14 +184,14 @@ class LockOverlayActivity : ComponentActivity() {
                     onLaunchStudyApp = { pkg ->
                         packageManager.getLaunchIntentForPackage(pkg)?.let { launchIntent ->
                             allowExternalSwitchUntilElapsedMs = SystemClock.elapsedRealtime() + EXTERNAL_SWITCH_GRACE_MS
-                            cancelPendingFocusReassert()
+                            cancelPendingFocusHandlers()
                             launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             runCatching { startActivity(launchIntent) }
                         }
                     },
                     onEmergencyCall = { phoneNumber ->
                         allowExternalSwitchUntilElapsedMs = SystemClock.elapsedRealtime() + EXTERNAL_SWITCH_GRACE_MS
-                        cancelPendingFocusReassert()
+                        cancelPendingFocusHandlers()
                         FocusLockService.grantDialerGrace(this)
                         PermissionHelper.launchEmergencyDialer(this, phoneNumber)
                     },
@@ -212,56 +206,66 @@ class LockOverlayActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        isActivityStarted = true
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        isActivityStarted = true
         isForegroundVisible = true
         allowExternalSwitchUntilElapsedMs = 0L
-        cancelPendingFocusReassert()
         applyImmersiveLockBars()
-        FocusLockService.notifyOverlayVisible(this)
+        scheduleSettledFocusNotification()
     }
 
     override fun onResume() {
         super.onResume()
+        isActivityStarted = true
         isForegroundVisible = true
         allowExternalSwitchUntilElapsedMs = 0L
-        cancelPendingFocusReassert()
         applyImmersiveLockBars()
         if (isLockSessionActive && !FocusLockService.isRunning) {
             runCatching { FocusLockService.resumeLock(this) }
         }
-        FocusLockService.notifyOverlayVisible(this)
+        if (hasWindowFocus()) {
+            scheduleSettledFocusNotification()
+        }
     }
 
     override fun onPause() {
         isForegroundVisible = false
+        hasSettledFocus = false
+        cancelPendingFocusHandlers()
         super.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            cancelPendingFocusReassert()
             applyImmersiveLockBars()
-            FocusLockService.notifyOverlayVisible(this)
-        } else if (!isInternalDialogOpen && !isExternalSwitchAllowed() && isLockSessionActive && !isFinishing) {
-            // Debounce transient focus dips (gesture edges, system bar/shade touch) to prevent show/hide flicker loops
-            mainHandler.removeCallbacks(pendingFocusReassertRunnable)
-            mainHandler.postDelayed(pendingFocusReassertRunnable, FOCUS_LOSS_DEBOUNCE_MS)
+            scheduleSettledFocusNotification()
+        } else {
+            hasSettledFocus = false
+            cancelPendingFocusHandlers()
         }
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        cancelPendingFocusReassert()
+        hasSettledFocus = false
+        cancelPendingFocusHandlers()
         reassertIfLeavingInteractively(showWindowShield = true)
     }
 
     override fun onStop() {
+        isActivityStarted = false
         isForegroundVisible = false
+        hasSettledFocus = false
         super.onStop()
-        cancelPendingFocusReassert()
+        cancelPendingFocusHandlers()
         if (!isExternalSwitchAllowed()) {
             reassertIfLeavingInteractively(showWindowShield = true)
         }
@@ -270,21 +274,19 @@ class LockOverlayActivity : ComponentActivity() {
     private fun isExternalSwitchAllowed(): Boolean =
         SystemClock.elapsedRealtime() < allowExternalSwitchUntilElapsedMs
 
-    private fun cancelPendingFocusReassert() {
-        mainHandler.removeCallbacks(pendingFocusReassertRunnable)
+    private fun scheduleSettledFocusNotification() {
+        mainHandler.removeCallbacks(settledFocusNotifyRunnable)
+        mainHandler.postDelayed(settledFocusNotifyRunnable, FOCUS_SETTLE_HIDE_MS)
+    }
+
+    private fun cancelPendingFocusHandlers() {
+        mainHandler.removeCallbacks(settledFocusNotifyRunnable)
     }
 
     private fun applyImmersiveLockBars() {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
-    }
-
-    @Suppress("DEPRECATION")
-    private fun closeSystemDialogsLegacy() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            runCatching { sendBroadcast(Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)) }
-        }
     }
 
     private fun isCallAudioActive(): Boolean {
@@ -310,8 +312,10 @@ class LockOverlayActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        isActivityStarted = false
         isForegroundVisible = false
-        cancelPendingFocusReassert()
+        hasSettledFocus = false
+        cancelPendingFocusHandlers()
         soundPlayer.stop()
         runCatching { unregisterReceiver(lockEndedReceiver) }
         super.onDestroy()
@@ -319,11 +323,19 @@ class LockOverlayActivity : ComponentActivity() {
 
     companion object {
         @Volatile
+        var isActivityStarted: Boolean = false
+            private set
+
+        @Volatile
         var isForegroundVisible: Boolean = false
             private set
 
+        @Volatile
+        var hasSettledFocus: Boolean = false
+            private set
+
         private const val EXTERNAL_SWITCH_GRACE_MS = 2_500L
-        private const val FOCUS_LOSS_DEBOUNCE_MS = 220L
+        private const val FOCUS_SETTLE_HIDE_MS = 320L
     }
 }
 

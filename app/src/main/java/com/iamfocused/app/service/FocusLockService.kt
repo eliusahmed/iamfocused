@@ -67,13 +67,13 @@ class FocusLockService : Service() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val now = SystemClock.elapsedRealtime()
             if (activeEndElapsedMs <= now) return
-            if (!LockOverlayActivity.isForegroundVisible &&
+            if (!LockOverlayActivity.isActivityStarted &&
                 lastConfirmedAllowedExternalPkg == null &&
                 !isPhoneCallActive() &&
                 dialerGraceUntilElapsedMs <= now
             ) {
                 lastOverlayLaunchMs = now
-                windowOverlay.show(activeSubjectLabel) { handleOverlayShieldTap() }
+                windowOverlay.show(activeSubjectLabel, formatRemainingClock()) { handleOverlayShieldTap() }
                 launchLockActivity()
             }
         }
@@ -129,7 +129,9 @@ class FocusLockService : Service() {
                 ) {
                     lastOverlayLaunchMs = now
                     if (showShield) {
-                        windowOverlay.show(activeSubjectLabel) { handleOverlayShieldTap() }
+                        windowOverlay.show(activeSubjectLabel, formatRemainingClock()) {
+                            handleOverlayShieldTap()
+                        }
                     }
                     launchLockActivity()
                 }
@@ -246,6 +248,9 @@ class FocusLockService : Service() {
                     break
                 }
                 nm.notify(NOTIFICATION_ID, buildNotification(remaining, subjectLabel))
+                if (windowOverlay.isShowing()) {
+                    windowOverlay.updateTimer(formatClock(remaining))
+                }
                 delay(1000L)
             }
         }
@@ -257,9 +262,10 @@ class FocusLockService : Service() {
                 runCatching {
                     val now = SystemClock.elapsedRealtime()
                     if (now < endElapsedMs) {
-                        // Never leave "Tap anywhere" shield stuck over LockOverlayActivity or an active incoming call
+                        // Hide overlay only once LockOverlayActivity holds settled window focus (prevents show/hide ping-pong)
+                        // or when an incoming/active call rings outside Lockdown.
                         if (windowOverlay.isShowing() &&
-                            (LockOverlayActivity.isForegroundVisible || isPhoneCallActive())
+                            (LockOverlayActivity.hasSettledFocus || isPhoneCallActive())
                         ) {
                             serviceScope.launch { windowOverlay.hide() }
                         }
@@ -279,7 +285,8 @@ class FocusLockService : Service() {
                                     lastConfirmedAllowedExternalPkg = null
                                     true
                                 }
-                                !LockOverlayActivity.isForegroundVisible &&
+                                // Only reassert on empty 20s UsageEvents when Activity is actually stopped (not during shade pull)
+                                !LockOverlayActivity.isActivityStarted &&
                                     lastConfirmedAllowedExternalPkg == null &&
                                     !isPhoneCallActive() &&
                                     now >= dialerGraceUntilElapsedMs -> true
@@ -288,8 +295,9 @@ class FocusLockService : Service() {
                             if (needReassert && now - lastOverlayLaunchMs >= REASSERT_COOLDOWN_MS) {
                                 lastOverlayLaunchMs = now
                                 repo.incrementBlockedAttempts()
+                                val clock = formatClock(endElapsedMs - now)
                                 serviceScope.launch {
-                                    windowOverlay.show(subjectLabel) { handleOverlayShieldTap() }
+                                    windowOverlay.show(subjectLabel, clock) { handleOverlayShieldTap() }
                                 }
                                 launchLockActivity()
                             }
@@ -341,6 +349,17 @@ class FocusLockService : Service() {
         super.onTaskRemoved(rootIntent)
     }
 
+    private fun formatRemainingClock(): String =
+        formatClock((activeEndElapsedMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+
+    private fun formatClock(remainingMs: Long): String {
+        val totalSec = (remainingMs / 1000L).coerceAtLeast(0L)
+        val hrs = totalSec / 3600
+        val mins = (totalSec % 3600) / 60
+        val secs = totalSec % 60
+        return String.format(Locale.US, "%02d:%02d:%02d", hrs, mins, secs)
+    }
+
     private fun handleOverlayShieldTap() {
         windowOverlay.hide()
         lastOverlayLaunchMs = SystemClock.elapsedRealtime()
@@ -352,7 +371,8 @@ class FocusLockService : Service() {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION
             )
         }
         runCatching { startActivity(intent) }
@@ -543,7 +563,7 @@ class FocusLockService : Service() {
         const val ACTION_LOCK_ENDED = "com.iamfocused.app.ACTION_LOCK_ENDED"
 
         private const val DIALER_GRACE_MS = 20_000L
-        private const val REASSERT_COOLDOWN_MS = 700L
+        private const val REASSERT_COOLDOWN_MS = 900L
         private const val EXITED_ALLOWED_APP_SENTINEL = "__EXITED_ALLOWED_APP__"
         const val EXTRA_SHOW_WINDOW_SHIELD = "extra_show_window_shield"
 

@@ -24,3 +24,4 @@ All notable changes to **I Am Focused** (`com.iamfocused.app`) are documented in
 - Fixed lock-screen focus/overlay ping-pong shaking during notification shade swipes and multi-activity study-app transitions.
 - Fixed incoming caller-ID / dialer overlays (Truecaller, Eyecon, CallApp, Hiya) and unresponsive `"Tap anywhere to return"` shield states via `onNewIntent` and automatic shield cleanup.
 - Fixed English unit labels (`h`/`m`) appearing with Bangla (`মি`) in Stats analytics and improved 5-second countdown dialog theme contrast.
+
