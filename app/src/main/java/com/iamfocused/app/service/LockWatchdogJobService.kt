@@ -35,14 +35,18 @@ class LockWatchdogJobService : JobService() {
     companion object {
         private const val JOB_ID = 4791
 
-        fun schedule(context: Context) {
+        fun schedule(
+            context: Context,
+            minLatencyMs: Long = 35_000L,
+            deadlineMs: Long = 55_000L
+        ) {
             val js = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
             val info = JobInfo.Builder(
                 JOB_ID,
                 ComponentName(context, LockWatchdogJobService::class.java)
             )
-                .setMinimumLatency(8_000L)
-                .setOverrideDeadline(14_000L)
+                .setMinimumLatency(minLatencyMs)
+                .setOverrideDeadline(deadlineMs)
                 .setPersisted(true)
                 .build()
             runCatching { js.schedule(info) }

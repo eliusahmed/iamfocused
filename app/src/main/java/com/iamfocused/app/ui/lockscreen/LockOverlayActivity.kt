@@ -425,7 +425,7 @@ private fun LockScreenContent(
     LaunchedEffect(Unit) {
         while (true) {
             nowMs = System.currentTimeMillis()
-            delay(250L)
+            delay(1000L)
         }
     }
 

@@ -34,8 +34,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 
 class FocusLockService : Service() {
@@ -70,8 +73,22 @@ class FocusLockService : Service() {
     @Volatile
     private var lastEscapePkg: String? = null
 
+    @Volatile
+    private var isStoppingNormally: Boolean = false
+
+    private val isScreenInteractive = MutableStateFlow(true)
+
     private val screenWakeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    isScreenInteractive.value = false
+                    return
+                }
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                    isScreenInteractive.value = true
+                }
+            }
             val now = SystemClock.elapsedRealtime()
             if (activeEndElapsedMs <= now) return
             if (!LockOverlayActivity.isActivityStarted &&
@@ -92,9 +109,13 @@ class FocusLockService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        isStoppingNormally = false
         windowOverlay = LockWindowOverlay(this)
         createNotificationChannels(this)
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        isScreenInteractive.value = pm.isInteractive
         val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
         }
@@ -200,6 +221,7 @@ class FocusLockService : Service() {
             lastConfirmedAllowedExternalPkg = null
             escapeReassertAttempts = 0
             lastEscapePkg = null
+            isStoppingNormally = false
             LockWatchdogScheduler.scheduleNext(this@FocusLockService)
             LockWatchdogJobService.schedule(this@FocusLockService)
             FocusWidgetProvider.requestUpdate(this@FocusLockService)
@@ -226,6 +248,7 @@ class FocusLockService : Service() {
             lastConfirmedAllowedExternalPkg = null
             escapeReassertAttempts = 0
             lastEscapePkg = null
+            isStoppingNormally = false
             LockWatchdogScheduler.scheduleNext(this@FocusLockService)
             LockWatchdogJobService.schedule(this@FocusLockService)
             FocusWidgetProvider.requestUpdate(this@FocusLockService)
@@ -255,17 +278,26 @@ class FocusLockService : Service() {
 
         timerJob = serviceScope.launch {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            isScreenInteractive.value = pm.isInteractive
             while (isActive) {
                 val remaining = endElapsedMs - SystemClock.elapsedRealtime()
                 if (remaining <= 0L) {
                     stopLockSession(completedNaturally = true)
                     break
                 }
-                nm.notify(NOTIFICATION_ID, buildNotification(remaining, subjectLabel))
-                if (windowOverlay.isShowing()) {
-                    windowOverlay.updateTimer(formatClock(remaining))
+                if (pm.isInteractive) {
+                    nm.notify(NOTIFICATION_ID, buildNotification(remaining, subjectLabel))
+                    if (windowOverlay.isShowing()) {
+                        windowOverlay.updateTimer(formatClock(remaining))
+                    }
+                    delay(1000L)
+                } else {
+                    // Sleep silently without notification Binder IPC while screen is off
+                    withTimeoutOrNull(remaining.coerceAtMost(60_000L)) {
+                        isScreenInteractive.first { it }
+                    }
                 }
-                delay(1000L)
             }
         }
 
@@ -273,6 +305,11 @@ class FocusLockService : Service() {
             val repo = (application as FocusedApp).container.repository
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             while (isActive) {
+                if (!pm.isInteractive) {
+                    isScreenInteractive.value = false
+                    isScreenInteractive.first { it }
+                    continue
+                }
                 runCatching {
                     val now = SystemClock.elapsedRealtime()
                     if (now < endElapsedMs) {
@@ -288,7 +325,7 @@ class FocusLockService : Service() {
                             serviceScope.launch { windowOverlay.hide() }
                         }
 
-                        if (pm.isInteractive && !LockOverlayActivity.hasSettledFocus) {
+                        if (!LockOverlayActivity.hasSettledFocus) {
                             val fgPkg = queryForegroundPackage()
                             val needReassert = when {
                                 fgPkg == packageName -> {
@@ -344,12 +381,14 @@ class FocusLockService : Service() {
                         }
                     }
                 }
-                delay(180L)
+                delay(250L)
             }
         }
     }
 
     private fun stopLockSession(completedNaturally: Boolean, returnToApp: Boolean? = null) {
+        isStoppingNormally = true
+        DeviceLockStateStore.clear(this)
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val shouldReturnToApp = returnToApp ?: (
             pm.isInteractive && (LockOverlayActivity.isActivityStarted || windowOverlay.isShowing())
@@ -602,6 +641,14 @@ class FocusLockService : Service() {
         timerJob?.cancel()
         guardJob?.cancel()
         windowOverlay.hide()
+        if (!isStoppingNormally) {
+            val dpState = DeviceLockStateStore.read(this)
+            if (dpState.isLocked && dpState.endAtMs > System.currentTimeMillis()) {
+                // Unexpected stop (e.g. QS Active Apps -> Stop): schedule instant ~1.5s recovery
+                LockWatchdogScheduler.scheduleNext(this, delayMs = 1_500L)
+                LockWatchdogJobService.schedule(this, minLatencyMs = 2_000L, deadlineMs = 4_000L)
+            }
+        }
         serviceScope.cancel()
         super.onDestroy()
     }

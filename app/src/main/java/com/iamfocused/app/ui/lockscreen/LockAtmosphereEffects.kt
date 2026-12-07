@@ -99,7 +99,7 @@ fun AuroraSnowAndLeavesBackground(modifier: Modifier = Modifier) {
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(14000, easing = LinearEasing),
+            animation = tween(22000, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "driftA"
@@ -108,7 +108,7 @@ fun AuroraSnowAndLeavesBackground(modifier: Modifier = Modifier) {
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(19000, easing = LinearEasing),
+            animation = tween(28000, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "driftB"
@@ -156,9 +156,10 @@ fun AuroraSnowAndLeavesBackground(modifier: Modifier = Modifier) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             var lastNanos = 0L
             while (true) {
+                kotlinx.coroutines.delay(33L)
                 withFrameNanos { nowNanos ->
                     if (lastNanos == 0L) lastNanos = nowNanos
-                    val dt = ((nowNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    val dt = ((nowNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.08f)
                     lastNanos = nowNanos
 
                     for (s in snowParticles) {
