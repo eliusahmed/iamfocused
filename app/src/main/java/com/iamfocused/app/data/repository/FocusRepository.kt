@@ -159,57 +159,74 @@ class FocusRepository(
         }
     }
 
-    fun observeStatsSince(daysBack: Long): Flow<StatsSnapshot> {
+    fun observeFullStats(): Flow<StatsSnapshot> = observeStatsSince(69L, includeAllTime = true)
+
+    fun observeStatsSince(daysBack: Long, includeAllTime: Boolean = false): Flow<StatsSnapshot> {
         val today = LocalDate.now().toEpochDay()
-        val fromDay = today - daysBack
+        val fromHeatmapDay = today - daysBack
+        val queryFromDay = if (includeAllTime) 0L else fromHeatmapDay
         return combine(
-            sessionDao.observeSessionsSince(fromDay),
+            sessionDao.observeSessionsSince(queryFromDay),
             subjectsFlow,
             activeLockFlow
         ) { sessions, subjects, active ->
             val finished = sessions.filter { !active.isLocked || it.id != active.sessionId }
             val subjectMap = subjects.associateBy { it.id }
 
-            val todayMinutes = finished.filter { it.dateEpochDay == today }.sumOf { sessionDurationMinutes(it) }
-            val weekMinutes = finished.filter { it.dateEpochDay >= today - 6 }.sumOf { sessionDurationMinutes(it) }
-            val totalMinutes = finished.sumOf { sessionDurationMinutes(it) }
-            val totalBlockedAttempts = finished.sumOf { it.blockedAttempts }
+            val todayStats = computePeriodStats(finished.filter { it.dateEpochDay == today }, subjectMap)
+            val weekStats = computePeriodStats(finished.filter { it.dateEpochDay >= today - 6 }, subjectMap)
+            val monthStats = computePeriodStats(finished.filter { it.dateEpochDay >= today - 29 }, subjectMap)
+            val allTimeStats = computePeriodStats(finished, subjectMap)
 
-            val bySubject = finished
-                .groupBy { it.subjectId }
-                .map { (subId, list) ->
-                    val sub = subjectMap[subId]
-                    SubjectStudySummary(
-                        subjectId = subId,
-                        nameEn = sub?.nameEn ?: "Study",
-                        nameBn = sub?.nameBn ?: "পড়াশোনা",
-                        colorHex = sub?.colorHex ?: 0xFF1B5E4A,
-                        totalMinutes = list.sumOf { sessionDurationMinutes(it) }
-                    )
-                }
-                .filter { it.totalMinutes > 0 }
-                .sortedByDescending { it.totalMinutes }
-
-            val byDay = finished
+            val byDayAll = finished
                 .groupBy { it.dateEpochDay }
                 .mapValues { (_, list) -> list.sumOf { sessionDurationMinutes(it) } }
 
             val dailyPoints = (0..daysBack.toInt()).map { offset ->
-                val day = fromDay + offset
-                DailyStudyPoint(epochDay = day, totalMinutes = byDay[day] ?: 0)
+                val day = fromHeatmapDay + offset
+                DailyStudyPoint(epochDay = day, totalMinutes = byDayAll[day] ?: 0)
             }
 
-            val streakDays = computeStreak(byDay, today)
+            val weeklyTrend = (0..6).map { offset ->
+                val day = (today - 6) + offset
+                DailyStudyPoint(epochDay = day, totalMinutes = byDayAll[day] ?: 0)
+            }
+
+            val streakDays = computeStreak(byDayAll, today)
+            val bestStreakDays = maxOf(streakDays, computeLongestStreak(byDayAll))
+
+            val recentUi = finished.take(20).map { s ->
+                val sub = subjectMap[s.subjectId]
+                RecentSessionSummary(
+                    id = s.id,
+                    subjectNameEn = sub?.nameEn ?: "Study",
+                    subjectNameBn = sub?.nameBn ?: "পড়াশোনা",
+                    subjectColorHex = sub?.colorHex ?: 0xFF1B5E4A,
+                    startedAtMs = s.startedAtMs,
+                    durationMinutes = sessionDurationMinutes(s),
+                    completed = s.status == SessionStatus.COMPLETED,
+                    blockedAttempts = s.blockedAttempts,
+                    epochDay = s.dateEpochDay
+                )
+            }
 
             StatsSnapshot(
-                todayMinutes = todayMinutes,
-                weekMinutes = weekMinutes,
-                totalMinutes = totalMinutes,
+                todayMinutes = todayStats.totalMinutes,
+                weekMinutes = weekStats.totalMinutes,
+                monthMinutes = monthStats.totalMinutes,
+                totalMinutes = allTimeStats.totalMinutes,
                 streakDays = streakDays,
-                totalBlockedAttempts = totalBlockedAttempts,
-                subjectBreakdown = bySubject,
+                bestStreakDays = bestStreakDays,
+                totalBlockedAttempts = allTimeStats.blockedAttempts,
+                subjectBreakdown = monthStats.subjectBreakdown,
+                todayStats = todayStats,
+                weekStats = weekStats,
+                monthStats = monthStats,
+                allTimeStats = allTimeStats,
+                weeklyTrend = weeklyTrend,
                 dailyHeatmap = dailyPoints,
-                recentSessions = finished.take(15)
+                recentSessions = finished.take(20),
+                recentSessionSummaries = recentUi
             )
         }
     }
@@ -382,6 +399,37 @@ class FocusRepository(
             return (diffMs / 60_000L).toInt()
         }
 
+        fun computePeriodStats(
+            sessions: List<FocusSessionEntity>,
+            subjectMap: Map<Long, SubjectEntity>
+        ): PeriodStats {
+            val totalMins = sessions.sumOf { sessionDurationMinutes(it) }
+            val completed = sessions.count { it.status == SessionStatus.COMPLETED }
+            val blocked = sessions.sumOf { it.blockedAttempts }
+            val bySubject = sessions
+                .groupBy { it.subjectId }
+                .map { (subId, list) ->
+                    val sub = subjectMap[subId]
+                    SubjectStudySummary(
+                        subjectId = subId,
+                        nameEn = sub?.nameEn ?: "Study",
+                        nameBn = sub?.nameBn ?: "পড়াশোনা",
+                        colorHex = sub?.colorHex ?: 0xFF1B5E4A,
+                        totalMinutes = list.sumOf { sessionDurationMinutes(it) },
+                        sessionCount = list.size
+                    )
+                }
+                .filter { it.totalMinutes > 0 }
+                .sortedByDescending { it.totalMinutes }
+            return PeriodStats(
+                totalMinutes = totalMins,
+                sessionCount = sessions.size,
+                completedCount = completed,
+                blockedAttempts = blocked,
+                subjectBreakdown = bySubject
+            )
+        }
+
         fun computeStreak(minutesByDay: Map<Long, Int>, todayEpochDay: Long): Int {
             var streak = 0
             var cursor = if ((minutesByDay[todayEpochDay] ?: 0) > 0) todayEpochDay else todayEpochDay - 1
@@ -391,17 +439,61 @@ class FocusRepository(
             }
             return streak
         }
+
+        fun computeLongestStreak(minutesByDay: Map<Long, Int>): Int {
+            val activeDays = minutesByDay.filterValues { it > 0 }.keys.sorted()
+            if (activeDays.isEmpty()) return 0
+            var longest = 1
+            var current = 1
+            for (i in 1 until activeDays.size) {
+                if (activeDays[i] == activeDays[i - 1] + 1L) {
+                    current++
+                    if (current > longest) longest = current
+                } else {
+                    current = 1
+                }
+            }
+            return longest
+        }
     }
 }
+
+data class PeriodStats(
+    val totalMinutes: Int = 0,
+    val sessionCount: Int = 0,
+    val completedCount: Int = 0,
+    val blockedAttempts: Int = 0,
+    val subjectBreakdown: List<SubjectStudySummary> = emptyList()
+)
+
+data class RecentSessionSummary(
+    val id: Long,
+    val subjectNameEn: String,
+    val subjectNameBn: String,
+    val subjectColorHex: Long,
+    val startedAtMs: Long,
+    val durationMinutes: Int,
+    val completed: Boolean,
+    val blockedAttempts: Int,
+    val epochDay: Long
+)
 
 data class StatsSnapshot(
     val todayMinutes: Int = 0,
     val weekMinutes: Int = 0,
+    val monthMinutes: Int = 0,
     val totalMinutes: Int = 0,
     val streakDays: Int = 0,
+    val bestStreakDays: Int = 0,
     val totalBlockedAttempts: Int = 0,
     val subjectBreakdown: List<SubjectStudySummary> = emptyList(),
+    val todayStats: PeriodStats = PeriodStats(),
+    val weekStats: PeriodStats = PeriodStats(),
+    val monthStats: PeriodStats = PeriodStats(),
+    val allTimeStats: PeriodStats = PeriodStats(),
+    val weeklyTrend: List<DailyStudyPoint> = emptyList(),
     val dailyHeatmap: List<DailyStudyPoint> = emptyList(),
-    val recentSessions: List<FocusSessionEntity> = emptyList()
+    val recentSessions: List<FocusSessionEntity> = emptyList(),
+    val recentSessionSummaries: List<RecentSessionSummary> = emptyList()
 )
 

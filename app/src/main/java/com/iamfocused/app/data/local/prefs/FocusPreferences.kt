@@ -57,7 +57,7 @@ class FocusPreferences(private val context: Context) {
             startedAtMs = prefs[Keys.STARTED_AT] ?: 0L,
             endAtMs = prefs[Keys.END_AT] ?: 0L,
             strictness = StrictnessLevel.entries.find { it.name == prefs[Keys.STRICTNESS] }
-                ?: StrictnessLevel.STRICT,
+                ?: StrictnessLevel.STANDARD,
             previousDndFilter = prefs[Keys.PREV_DND] ?: -1,
             blockedAttempts = prefs[Keys.BLOCKED_ATTEMPTS] ?: 0
         )
@@ -71,7 +71,7 @@ class FocusPreferences(private val context: Context) {
             language = AppLanguage.entries.find { it.code == prefs[Keys.LANGUAGE] } ?: AppLanguage.ENGLISH,
             themeMode = ThemeMode.entries.find { it.name == prefs[Keys.THEME_MODE] } ?: ThemeMode.SYSTEM,
             defaultStrictness = StrictnessLevel.entries.find { it.name == prefs[Keys.DEFAULT_STRICTNESS] }
-                ?: StrictnessLevel.STRICT,
+                ?: StrictnessLevel.STANDARD,
             autoDndQuickLock = prefs[Keys.AUTO_DND_QUICK] ?: true,
             onboardingSeen = prefs[Keys.ONBOARDING_SEEN] ?: false,
             whitelistedPackages = prefs[Keys.WHITELISTED_PACKAGES] ?: emptySet()

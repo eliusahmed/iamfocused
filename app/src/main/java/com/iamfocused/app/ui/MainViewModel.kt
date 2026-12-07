@@ -46,7 +46,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val todayMinutes: StateFlow<Int> = repo.observeTodayMinutes()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
-    val stats: StateFlow<StatsSnapshot> = repo.observeStatsSince(69L)
+    val stats: StateFlow<StatsSnapshot> = repo.observeFullStats()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StatsSnapshot())
 
     init {

@@ -1,10 +1,13 @@
 package com.iamfocused.app
 
 import com.iamfocused.app.data.local.db.FocusSessionEntity
+import com.iamfocused.app.data.local.db.SubjectEntity
 import com.iamfocused.app.data.local.db.TimeSlotEntity
 import com.iamfocused.app.data.repository.FocusRepository
 import com.iamfocused.app.domain.model.DayBitmask
 import com.iamfocused.app.domain.model.SessionStatus
+import com.iamfocused.app.domain.model.StrictnessLevel
+import com.iamfocused.app.domain.model.UserSettings
 import com.iamfocused.app.service.SlotScheduler
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -80,6 +83,73 @@ class FocusDomainTests {
             dateEpochDay = 20000L
         )
         assertEquals(60, FocusRepository.sessionDurationMinutes(session))
+    }
+
+    @Test
+    fun `longest streak finds historical max across gaps`() {
+        val map = mapOf(
+            100L to 60,
+            101L to 45,
+            102L to 90,
+            103L to 30,
+            106L to 50,
+            107L to 70
+        )
+        assertEquals(4, FocusRepository.computeLongestStreak(map))
+    }
+
+    @Test
+    fun `period stats aggregates subject breakdown and completion`() {
+        val subjectMap = mapOf(
+            1L to SubjectEntity(id = 1L, nameEn = "Bangla", nameBn = "বাংলা", colorHex = 0xFF2E7D32),
+            2L to SubjectEntity(id = 2L, nameEn = "English", nameBn = "ইংরেজি", colorHex = 0xFF1565C0)
+        )
+        val sessions = listOf(
+            FocusSessionEntity(
+                id = 1L,
+                subjectId = 1L,
+                startedAtMs = 0L,
+                plannedEndAtMs = 45 * 60_000L,
+                actualEndAtMs = 45 * 60_000L,
+                status = SessionStatus.COMPLETED,
+                blockedAttempts = 2,
+                dateEpochDay = 20000L
+            ),
+            FocusSessionEntity(
+                id = 2L,
+                subjectId = 2L,
+                startedAtMs = 0L,
+                plannedEndAtMs = 60 * 60_000L,
+                actualEndAtMs = 20 * 60_000L,
+                status = SessionStatus.CANCELLED_EARLY,
+                blockedAttempts = 5,
+                dateEpochDay = 20000L
+            ),
+            FocusSessionEntity(
+                id = 3L,
+                subjectId = 1L,
+                startedAtMs = 0L,
+                plannedEndAtMs = 30 * 60_000L,
+                actualEndAtMs = 30 * 60_000L,
+                status = SessionStatus.COMPLETED,
+                blockedAttempts = 1,
+                dateEpochDay = 20000L
+            )
+        )
+        val period = FocusRepository.computePeriodStats(sessions, subjectMap)
+        assertEquals(95, period.totalMinutes)
+        assertEquals(3, period.sessionCount)
+        assertEquals(2, period.completedCount)
+        assertEquals(8, period.blockedAttempts)
+        assertEquals(2, period.subjectBreakdown.size)
+        assertEquals(1L, period.subjectBreakdown[0].subjectId)
+        assertEquals(75, period.subjectBreakdown[0].totalMinutes)
+        assertEquals(2, period.subjectBreakdown[0].sessionCount)
+    }
+
+    @Test
+    fun `default strictness is standard`() {
+        assertEquals(StrictnessLevel.STANDARD, UserSettings().defaultStrictness)
     }
 }
 

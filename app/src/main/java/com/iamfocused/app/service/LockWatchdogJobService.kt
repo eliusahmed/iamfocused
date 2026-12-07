@@ -35,7 +35,7 @@ class LockWatchdogJobService : JobService() {
             val um = getSystemService(Context.USER_SERVICE) as UserManager
             if (um.isUserUnlocked) {
                 val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-                if (pm.isInteractive) {
+                if (pm.isInteractive && !LockOverlayActivity.isForegroundVisible) {
                     val lockIntent = Intent(this, LockOverlayActivity::class.java).apply {
                         addFlags(
                             Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -62,8 +62,8 @@ class LockWatchdogJobService : JobService() {
                 JOB_ID,
                 ComponentName(context, LockWatchdogJobService::class.java)
             )
-                .setMinimumLatency(5_000L)
-                .setOverrideDeadline(8_000L)
+                .setMinimumLatency(12_000L)
+                .setOverrideDeadline(20_000L)
                 .setPersisted(true)
                 .build()
             runCatching { js.schedule(info) }

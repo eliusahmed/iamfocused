@@ -8,8 +8,10 @@ import android.app.PendingIntent
 import android.app.Service
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioManager
 import android.os.Build
@@ -55,6 +57,28 @@ class FocusLockService : Service() {
     @Volatile
     private var activeSubjectLabel: String = "Study Focus"
 
+    @Volatile
+    private var activeStrictness: StrictnessLevel = StrictnessLevel.STANDARD
+
+    @Volatile
+    private var lastConfirmedAllowedExternalPkg: String? = null
+
+    private val screenWakeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val now = SystemClock.elapsedRealtime()
+            if (activeEndElapsedMs <= now) return
+            if (!LockOverlayActivity.isForegroundVisible &&
+                lastConfirmedAllowedExternalPkg == null &&
+                !isPhoneCallActive() &&
+                dialerGraceUntilElapsedMs <= now
+            ) {
+                lastOverlayLaunchMs = now
+                windowOverlay.show(activeSubjectLabel) { launchLockActivity() }
+                launchLockActivity()
+            }
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -62,6 +86,11 @@ class FocusLockService : Service() {
         isRunning = true
         windowOverlay = LockWindowOverlay(this)
         createNotificationChannels(this)
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        runCatching { registerReceiver(screenWakeReceiver, filter) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -70,15 +99,23 @@ class FocusLockService : Service() {
                 val subjectId = intent.getLongExtra(EXTRA_SUBJECT_ID, 1L)
                 val slotId = intent.getLongExtra(EXTRA_SLOT_ID, -1L).takeIf { it > 0L }
                 val durationSeconds = intent.getLongExtra(EXTRA_DURATION_SEC, 3600L).coerceAtLeast(6L)
-                val strictnessName = intent.getStringExtra(EXTRA_STRICTNESS) ?: StrictnessLevel.STRICT.name
+                val strictnessName = intent.getStringExtra(EXTRA_STRICTNESS) ?: StrictnessLevel.STANDARD.name
                 val strictness = StrictnessLevel.entries.find { it.name == strictnessName }
-                    ?: StrictnessLevel.STRICT
+                    ?: StrictnessLevel.STANDARD
                 val enableDnd = intent.getBooleanExtra(EXTRA_ENABLE_DND, true)
 
+                // Promote synchronously so Android 12+ never raises ForegroundServiceDidNotStartInTimeException
+                activeStrictness = strictness
+                promoteToForeground(durationSeconds * 1000L, activeSubjectLabel)
                 startNewLockSession(subjectId, slotId, durationSeconds, strictness, enableDnd)
             }
 
             ACTION_RESUME_LOCK -> {
+                val dpState = DeviceLockStateStore.read(this)
+                activeStrictness = dpState.strictness
+                activeSubjectLabel = dpState.subjectNameEn
+                val remMs = (dpState.endAtMs - System.currentTimeMillis()).coerceAtLeast(1_000L)
+                promoteToForeground(remMs, dpState.subjectNameEn)
                 resumeExistingLock()
             }
 
@@ -100,11 +137,14 @@ class FocusLockService : Service() {
 
             ACTION_LOCK_SCREEN_VISIBLE -> {
                 dialerGraceUntilElapsedMs = 0L
+                lastConfirmedAllowedExternalPkg = null
                 windowOverlay.hide()
             }
 
             ACTION_GRANT_DIALER_GRACE -> {
-                dialerGraceUntilElapsedMs = SystemClock.elapsedRealtime() + DIALER_GRACE_MS
+                if (activeStrictness != StrictnessLevel.LOCKDOWN) {
+                    dialerGraceUntilElapsedMs = SystemClock.elapsedRealtime() + DIALER_GRACE_MS
+                }
             }
 
             ACTION_STOP_EARLY -> {
@@ -112,6 +152,11 @@ class FocusLockService : Service() {
             }
 
             null -> {
+                val dpState = DeviceLockStateStore.read(this)
+                activeStrictness = dpState.strictness
+                activeSubjectLabel = dpState.subjectNameEn
+                val remMs = (dpState.endAtMs - System.currentTimeMillis()).coerceAtLeast(1_000L)
+                promoteToForeground(remMs, dpState.subjectNameEn)
                 resumeExistingLock()
             }
         }
@@ -139,10 +184,13 @@ class FocusLockService : Service() {
             activeEndAtMs = state.endAtMs
             activeEndElapsedMs = SystemClock.elapsedRealtime() + remainingMs
             activeSubjectLabel = state.subjectNameEn
+            activeStrictness = state.strictness
+            lastConfirmedAllowedExternalPkg = null
             LockWatchdogScheduler.scheduleNext(this@FocusLockService)
             LockWatchdogJobService.schedule(this@FocusLockService)
             FocusWidgetProvider.requestUpdate(this@FocusLockService)
             promoteToForeground(remainingMs, state.subjectNameEn)
+            lastOverlayLaunchMs = SystemClock.elapsedRealtime()
             launchLockActivity()
             startMonitoringLoops(activeEndElapsedMs, state.subjectNameEn)
         }
@@ -160,10 +208,13 @@ class FocusLockService : Service() {
             activeEndAtMs = active.endAtMs
             activeEndElapsedMs = SystemClock.elapsedRealtime() + remaining
             activeSubjectLabel = active.subjectNameEn
+            activeStrictness = active.strictness
+            lastConfirmedAllowedExternalPkg = null
             LockWatchdogScheduler.scheduleNext(this@FocusLockService)
             LockWatchdogJobService.schedule(this@FocusLockService)
             FocusWidgetProvider.requestUpdate(this@FocusLockService)
             promoteToForeground(remaining, active.subjectNameEn)
+            lastOverlayLaunchMs = SystemClock.elapsedRealtime()
             launchLockActivity()
             startMonitoringLoops(activeEndElapsedMs, active.subjectNameEn)
         }
@@ -203,11 +254,32 @@ class FocusLockService : Service() {
             val repo = (application as FocusedApp).container.repository
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             while (isActive) {
-                if (SystemClock.elapsedRealtime() < endElapsedMs && pm.isInteractive) {
-                    val fgPkg = queryForegroundPackage()
-                    if (fgPkg != null && !isAllowedPackage(fgPkg)) {
-                        val now = SystemClock.elapsedRealtime()
-                        if (now - lastOverlayLaunchMs >= REASSERT_COOLDOWN_MS) {
+                runCatching {
+                    val now = SystemClock.elapsedRealtime()
+                    if (now < endElapsedMs && pm.isInteractive) {
+                        val fgPkg = queryForegroundPackage()
+                        val needReassert = when {
+                            fgPkg == packageName -> {
+                                lastConfirmedAllowedExternalPkg = null
+                                false
+                            }
+                            fgPkg != null && isAllowedPackage(fgPkg) -> {
+                                lastConfirmedAllowedExternalPkg = fgPkg
+                                false
+                            }
+                            fgPkg != null -> {
+                                lastConfirmedAllowedExternalPkg = null
+                                true
+                            }
+                            // UsageEvents window (20s) has no events: if lock UI is NOT visible and user isn't inside
+                            // a previously confirmed allowed external app or active call, they escaped to Home/another app.
+                            !LockOverlayActivity.isForegroundVisible &&
+                                lastConfirmedAllowedExternalPkg == null &&
+                                !isPhoneCallActive() &&
+                                now >= dialerGraceUntilElapsedMs -> true
+                            else -> false
+                        }
+                        if (needReassert && now - lastOverlayLaunchMs >= REASSERT_COOLDOWN_MS) {
                             lastOverlayLaunchMs = now
                             repo.incrementBlockedAttempts()
                             serviceScope.launch {
@@ -343,6 +415,7 @@ class FocusLockService : Service() {
     }
 
     private fun isPhoneCallActive(): Boolean {
+        if (activeStrictness == StrictnessLevel.LOCKDOWN) return false
         val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         return audio.mode == AudioManager.MODE_RINGTONE ||
             audio.mode == AudioManager.MODE_IN_CALL ||
@@ -353,6 +426,11 @@ class FocusLockService : Service() {
         if (pkg == EXITED_ALLOWED_APP_SENTINEL) return false
         if (pkg == packageName) return true
         if (NEVER_ALLOW_PACKAGES.contains(pkg)) return false
+
+        // Pure Lockdown restricts both allowed study apps and dialer/calls
+        if (activeStrictness == StrictnessLevel.LOCKDOWN) {
+            return false
+        }
 
         val whitelist = DeviceLockStateStore.readWhitelist(this)
         if (whitelist.contains(pkg)) return true
@@ -421,6 +499,7 @@ class FocusLockService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        runCatching { unregisterReceiver(screenWakeReceiver) }
         timerJob?.cancel()
         guardJob?.cancel()
         windowOverlay.hide()

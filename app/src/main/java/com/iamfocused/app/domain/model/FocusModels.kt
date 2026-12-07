@@ -7,20 +7,20 @@ enum class StrictnessLevel(val titleEn: String, val titleBn: String, val descEn:
     STANDARD(
         titleEn = "Standard",
         titleBn = "সাধারণ",
-        descEn = "15s pause required to unlock early",
-        descBn = "আগে বের হতে ১৫ সেকেন্ড অপেক্ষা"
+        descEn = "Solve 3 math puzzles to unlock early",
+        descBn = "আগে বের হতে ৩টি অঙ্ক সমাধান করতে হবে"
     ),
     STRICT(
-        titleEn = "Strict (BCS)",
-        titleBn = "কঠোর (বিসিএস)",
-        descEn = "Solve 3 math puzzles or pledge to exit early",
-        descBn = "আগে বের হতে ৩টি অঙ্ক সমাধান করতে হবে"
+        titleEn = "Strict",
+        titleBn = "কঠোর",
+        descEn = "Harder lock: Motivational check, 3-min wait & pledge to unlock",
+        descBn = "কঠোর লক: মোটিভেশনাল চেক, ৩ মিনিট অপেক্ষা ও অঙ্গীকার"
     ),
     LOCKDOWN(
         titleEn = "Lockdown",
         titleBn = "লকডাউন",
-        descEn = "Cannot unlock early until timer ends",
-        descBn = "সময় শেষ হওয়ার আগে খোলা যাবে না"
+        descEn = "Pure lock (max 12h): No early exit, no calls & no allowed apps",
+        descBn = "পূর্ণ লকডাউন (সর্বোচ্চ ১২ঘ): বের হওয়া, কল ও অ্যাপ বন্ধ"
     )
 }
 
@@ -48,7 +48,7 @@ data class ActiveLockState(
     val subjectNameBn: String = "সাধারণ পড়াশোনা",
     val startedAtMs: Long = 0L,
     val endAtMs: Long = 0L,
-    val strictness: StrictnessLevel = StrictnessLevel.STRICT,
+    val strictness: StrictnessLevel = StrictnessLevel.STANDARD,
     val previousDndFilter: Int = -1,
     val blockedAttempts: Int = 0
 )
@@ -59,7 +59,7 @@ data class UserSettings(
     val dailyGoalMinutes: Int = 480,
     val language: AppLanguage = AppLanguage.ENGLISH,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val defaultStrictness: StrictnessLevel = StrictnessLevel.STRICT,
+    val defaultStrictness: StrictnessLevel = StrictnessLevel.STANDARD,
     val autoDndQuickLock: Boolean = true,
     val onboardingSeen: Boolean = false,
     val whitelistedPackages: Set<String> = emptySet()
@@ -75,7 +75,8 @@ data class SubjectStudySummary(
     val nameEn: String,
     val nameBn: String,
     val colorHex: Long,
-    val totalMinutes: Int
+    val totalMinutes: Int,
+    val sessionCount: Int = 0
 )
 
 data class DailyStudyPoint(

@@ -16,7 +16,7 @@ class FocusTypeConverters {
 
     @TypeConverter
     fun toStrictness(value: String): StrictnessLevel =
-        StrictnessLevel.entries.find { it.name == value } ?: StrictnessLevel.STRICT
+        StrictnessLevel.entries.find { it.name == value } ?: StrictnessLevel.STANDARD
 
     @TypeConverter
     fun fromStatus(value: SessionStatus): String = value.name

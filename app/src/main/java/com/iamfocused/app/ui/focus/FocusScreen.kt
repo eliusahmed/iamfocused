@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Tune
@@ -57,6 +56,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iamfocused.app.data.local.db.SubjectEntity
@@ -125,11 +125,14 @@ fun FocusScreen(
     }
 
     val presets = listOf(
-        6L to bi(isBangla, "0.1m (6s)", "০.১মি (৬সে)"),
-        1800L to formatDurationSeconds(1800L, isBangla),
+        900L to formatDurationSeconds(900L, isBangla),
+        1500L to formatDurationSeconds(1500L, isBangla),
+        2700L to formatDurationSeconds(2700L, isBangla),
         3600L to formatDurationSeconds(3600L, isBangla),
         7200L to formatDurationSeconds(7200L, isBangla),
-        10800L to formatDurationSeconds(10800L, isBangla)
+        10800L to formatDurationSeconds(10800L, isBangla),
+        21600L to formatDurationSeconds(21600L, isBangla),
+        43200L to formatDurationSeconds(43200L, isBangla)
     )
     val goalProgress = (todayMinutes.toFloat() / settings.dailyGoalMinutes.coerceAtLeast(1)).coerceIn(0f, 1f)
 
@@ -265,46 +268,7 @@ fun FocusScreen(
             }
         }
 
-        // Subject Tag Selector
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = bi(isBangla, "Study Subject", "পড়ার বিষয়"),
-                style = MaterialTheme.typography.titleMedium
-            )
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(end = 8.dp)
-            ) {
-                items(subjects, key = { it.id }) { subject ->
-                    val selected = subject.id == selectedSubjectId
-                    FilterChip(
-                        selected = selected,
-                        onClick = { selectedSubjectId = subject.id },
-                        leadingIcon = {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(subject.colorHex))
-                            )
-                        },
-                        label = { Text(if (isBangla) subject.nameBn else subject.nameEn) }
-                    )
-                }
-                item {
-                    FilterChip(
-                        selected = false,
-                        onClick = { showAddSubjectDialog = true },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        },
-                        label = { Text(bi(isBangla, "Custom", "নতুন")) }
-                    )
-                }
-            }
-        }
-
-        // Duration Selector (0.1 min / 6s to unlimited)
+        // Modern 2-Column Non-Scrolling Subject Grid
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -312,104 +276,189 @@ fun FocusScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = bi(isBangla, "Lock Duration", "লকের সময়কাল"),
+                    text = bi(isBangla, "Study Subject", "পড়ার বিষয়"),
                     style = MaterialTheme.typography.titleMedium
                 )
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(MaterialTheme.colorScheme.primaryContainer)
-                        .clickable { isCustomDuration = !isCustomDuration }
-                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                TextButton(
+                    onClick = { showAddSubjectDialog = true },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    modifier = Modifier.height(32.dp)
                 ) {
-                    Text(
-                        text = formatDurationSeconds(durationSeconds, isBangla),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(bi(isBangla, "Add Subject", "নতুন বিষয়"), style = MaterialTheme.typography.labelLarge)
                 }
             }
 
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(end = 8.dp)
-            ) {
-                items(presets, key = { it.first }) { (sec, label) ->
-                    FilterChip(
-                        selected = !isCustomDuration && durationSeconds == sec,
-                        onClick = {
-                            isCustomDuration = false
-                            syncInputsFromSeconds(sec)
-                        },
-                        label = { Text(label) }
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                subjects.chunked(2).forEach { rowSubjects ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowSubjects.forEach { subject ->
+                            val selected = subject.id == selectedSubjectId
+                            val accent = Color(subject.colorHex)
+                            GlassCard(
+                                onClick = { selectedSubjectId = subject.id },
+                                shape = RoundedCornerShape(14.dp),
+                                accentTint = accent,
+                                highlighted = selected,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(accent)
+                                    )
+                                    Text(
+                                        text = if (isBangla) subject.nameBn else subject.nameEn,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (rowSubjects.size == 1) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
                 }
-                item {
+            }
+        }
+
+        // Convenient One-Tap + Slider + Custom Duration Selector
+        val nearestSliderIdx = remember(durationSeconds) {
+            SLIDER_STOPS_SECONDS.indices.minByOrNull { idx ->
+                abs(SLIDER_STOPS_SECONDS[idx] - durationSeconds)
+            } ?: 0
+        }
+        GlassCard(
+            shape = RoundedCornerShape(20.dp),
+            accentTint = Color(0xFF38BDF8)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = bi(isBangla, "Lock Duration", "লকের সময়কাল"),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .clickable { isCustomDuration = !isCustomDuration }
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = formatDurationSeconds(durationSeconds, isBangla),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                // Wrapped preset pills (no horizontal scrolling needed)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    presets.forEach { (sec, label) ->
+                        FilterChip(
+                            selected = durationSeconds == sec,
+                            onClick = { syncInputsFromSeconds(sec) },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+
+                Slider(
+                    value = nearestSliderIdx.toFloat(),
+                    onValueChange = { raw ->
+                        val idx = raw.roundToInt().coerceIn(0, SLIDER_STOPS_SECONDS.lastIndex)
+                        syncInputsFromSeconds(SLIDER_STOPS_SECONDS[idx])
+                    },
+                    valueRange = 0f..SLIDER_STOPS_SECONDS.lastIndex.toFloat()
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("0.1m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("15m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("1h", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("4h", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("12h+", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+
+                // Quick +/- steppers & Fine-tune toggle
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = { syncInputsFromSeconds((durationSeconds - 900L).coerceAtLeast(6L)) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Text("-15m", style = MaterialTheme.typography.labelMedium)
+                    }
+                    OutlinedButton(
+                        onClick = { syncInputsFromSeconds(durationSeconds + 900L) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Text("+15m", style = MaterialTheme.typography.labelMedium)
+                    }
+                    OutlinedButton(
+                        onClick = { syncInputsFromSeconds(durationSeconds + 3600L) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Text("+1h", style = MaterialTheme.typography.labelMedium)
+                    }
+                    Spacer(Modifier.weight(1f))
                     FilterChip(
                         selected = isCustomDuration,
                         onClick = { isCustomDuration = !isCustomDuration },
                         leadingIcon = {
                             Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                         },
-                        label = { Text(bi(isBangla, "Custom", "নিজস্ব")) }
+                        label = { Text(bi(isBangla, "Exact", "নির্দিষ্ট")) }
                     )
                 }
-            }
 
-            AnimatedVisibility(visible = isCustomDuration) {
-                val nearestSliderIdx = remember(durationSeconds) {
-                    SLIDER_STOPS_SECONDS.indices.minByOrNull { idx ->
-                        abs(SLIDER_STOPS_SECONDS[idx] - durationSeconds)
-                    } ?: 0
-                }
-
-                GlassCard(
-                    shape = RoundedCornerShape(18.dp),
-                    accentTint = Color(0xFF38BDF8)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = bi(isBangla, "Quick Slide (6s – 12h)", "স্লাইডার (৬সে – ১২ঘ)"),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = bi(isBangla, "Min 0.1m • Max Unlimited", "সর্বনিম্ন ০.১মি • সীমাহীন"),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-
-                        Slider(
-                            value = nearestSliderIdx.toFloat(),
-                            onValueChange = { raw ->
-                                val idx = raw.roundToInt().coerceIn(0, SLIDER_STOPS_SECONDS.lastIndex)
-                                syncInputsFromSeconds(SLIDER_STOPS_SECONDS[idx])
-                            },
-                            valueRange = 0f..SLIDER_STOPS_SECONDS.lastIndex.toFloat()
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("0.1m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("15m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("1h", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("4h", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("12h+", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-
-                        // Modern Direct H : M : S Inputs (Unlimited Hours)
+                AnimatedVisibility(visible = isCustomDuration) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -450,7 +499,6 @@ fun FocusScreen(
                             )
                         }
 
-                        // One-tap stackable time nudges (works up to unlimited hours/days)
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -458,8 +506,6 @@ fun FocusScreen(
                             listOf(
                                 6L to "+6s",
                                 60L to "+1m",
-                                900L to "+15m",
-                                3600L to "+1h",
                                 86400L to "+24h"
                             ).forEach { (delta, tag) ->
                                 OutlinedButton(
@@ -475,7 +521,7 @@ fun FocusScreen(
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                 modifier = Modifier.height(32.dp)
                             ) {
-                                Text(bi(isBangla, "0.1m", "০.১মি"), style = MaterialTheme.typography.labelMedium)
+                                Text(bi(isBangla, "Test 6s", "টেস্ট ৬সে"), style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
@@ -517,8 +563,8 @@ fun FocusScreen(
                 text = if (!lockdownAllowed) {
                     bi(
                         isBangla,
-                        "Lockdown is capped at 12h for safety. Sessions over 12h use Strict Challenge unlock.",
-                        "নিরাপত্তার জন্য লকডাউন সর্বোচ্চ ১২ ঘণ্টা। ১২ ঘণ্টার বেশি হলে কঠোর চ্যালেঞ্জ আনলক চালু থাকবে।"
+                        "Lockdown is capped at 12h for safety. Sessions over 12h use Strict mode (3-min cooldown + pledge unlock).",
+                        "নিরাপত্তার জন্য লকডাউন সর্বোচ্চ ১২ ঘণ্টা। ১২ ঘণ্টার বেশি হলে কঠোর মোড (৩ মিনিট অপেক্ষা + অঙ্গীকার) চালু থাকবে।"
                     )
                 } else {
                     if (isBangla) strictness.descBn else strictness.descEn
@@ -529,11 +575,12 @@ fun FocusScreen(
         }
 
         // Optional Whitelisted Study Apps Glass Card
+        val isLockdownSelected = strictness == StrictnessLevel.LOCKDOWN
         GlassCard(
-            onClick = onOpenWhitelist,
+            onClick = if (isLockdownSelected) null else onOpenWhitelist,
             shape = RoundedCornerShape(16.dp),
-            accentTint = Color(0xFF818CF8),
-            highlighted = settings.whitelistedPackages.isNotEmpty()
+            accentTint = if (isLockdownSelected) Color(0xFFFB7185) else Color(0xFF818CF8),
+            highlighted = isLockdownSelected || settings.whitelistedPackages.isNotEmpty()
         ) {
             Row(
                 modifier = Modifier
@@ -549,7 +596,7 @@ fun FocusScreen(
                     Icon(
                         imageVector = Icons.Rounded.Apps,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
+                        tint = if (isLockdownSelected) Color(0xFFFB7185) else MaterialTheme.colorScheme.primary
                     )
                     Spacer(Modifier.width(12.dp))
                     Column {
@@ -559,10 +606,18 @@ fun FocusScreen(
                         )
                         val count = settings.whitelistedPackages.size
                         Text(
-                            text = if (count == 0) {
-                                bi(isBangla, "Full phone lock (0 apps allowed)", "সম্পূর্ণ ফোন লক (কোনো অ্যাপ অনুমোদিত নয়)")
-                            } else {
-                                bi(
+                            text = when {
+                                isLockdownSelected -> bi(
+                                    isBangla,
+                                    "Disabled in Lockdown mode (calls & apps blocked)",
+                                    "লকডাউন মোডে বন্ধ (কল ও সব অ্যাপ ব্লক)"
+                                )
+                                count == 0 -> bi(
+                                    isBangla,
+                                    "Full phone lock (0 apps allowed)",
+                                    "সম্পূর্ণ ফোন লক (কোনো অ্যাপ অনুমোদিত নয়)"
+                                )
+                                else -> bi(
                                     isBangla,
                                     "$count study app(s) allowed • Re-locks on exit",
                                     "$count টি অ্যাপ অনুমোদিত • বের হলেই অটো লক"
@@ -573,12 +628,14 @@ fun FocusScreen(
                         )
                     }
                 }
-                Text(
-                    text = bi(isBangla, "Edit", "পরিবর্তন"),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold
-                )
+                if (!isLockdownSelected) {
+                    Text(
+                        text = bi(isBangla, "Edit", "পরিবর্তন"),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
 

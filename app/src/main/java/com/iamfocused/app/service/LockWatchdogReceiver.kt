@@ -33,7 +33,7 @@ class LockWatchdogReceiver : BroadcastReceiver() {
             val um = context.getSystemService(Context.USER_SERVICE) as UserManager
             if (um.isUserUnlocked) {
                 val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-                if (pm.isInteractive) {
+                if (pm.isInteractive && !LockOverlayActivity.isForegroundVisible) {
                     val lockIntent = Intent(context, LockOverlayActivity::class.java).apply {
                         addFlags(
                             Intent.FLAG_ACTIVITY_NEW_TASK or

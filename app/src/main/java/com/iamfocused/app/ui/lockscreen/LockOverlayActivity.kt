@@ -54,6 +54,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -86,6 +87,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iamfocused.app.FocusedApp
+import com.iamfocused.app.data.local.prefs.DeviceLockStateStore
 import com.iamfocused.app.domain.model.ActiveLockState
 import com.iamfocused.app.domain.model.AppLanguage
 import com.iamfocused.app.domain.model.StrictnessLevel
@@ -146,6 +148,9 @@ class LockOverlayActivity : ComponentActivity() {
         setTurnScreenOn(true)
         applyImmersiveLockBars()
 
+        val initialDpLock = DeviceLockStateStore.read(this)
+        isLockSessionActive = initialDpLock.isLocked && initialDpLock.endAtMs > System.currentTimeMillis()
+
         registerReceiver(
             lockEndedReceiver,
             IntentFilter(FocusLockService.ACTION_LOCK_ENDED),
@@ -203,6 +208,7 @@ class LockOverlayActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        isForegroundVisible = true
         allowExternalSwitchUntilElapsedMs = 0L
         cancelPendingFocusReassert()
         applyImmersiveLockBars()
@@ -212,6 +218,11 @@ class LockOverlayActivity : ComponentActivity() {
         if (hasWindowFocus()) {
             FocusLockService.notifyOverlayVisible(this)
         }
+    }
+
+    override fun onPause() {
+        isForegroundVisible = false
+        super.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -234,6 +245,7 @@ class LockOverlayActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        isForegroundVisible = false
         super.onStop()
         cancelPendingFocusReassert()
         if (!isExternalSwitchAllowed()) {
@@ -270,13 +282,18 @@ class LockOverlayActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        isForegroundVisible = false
         cancelPendingFocusReassert()
         soundPlayer.stop()
         runCatching { unregisterReceiver(lockEndedReceiver) }
         super.onDestroy()
     }
 
-    private companion object {
+    companion object {
+        @Volatile
+        var isForegroundVisible: Boolean = false
+            private set
+
         private const val EXTERNAL_SWITCH_GRACE_MS = 2_500L
         private const val FOCUS_LOSS_DEBOUNCE_MS = 220L
     }
@@ -499,11 +516,29 @@ private fun LockScreenContent(
             )
 
             // Bottom Allowed Study Apps + Glassmorphic Dock + Exit Option
+            val isLockdown = activeLock.strictness == StrictnessLevel.LOCKDOWN
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (whitelistedPackages.isNotEmpty()) {
+                if (isLockdown) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color(0x28FB7185),
+                        border = BorderStroke(1.dp, Color(0x44FB7185))
+                    ) {
+                        Text(
+                            text = bi(
+                                isBangla,
+                                "Lockdown Mode • Calls & Study Apps Restricted",
+                                "লকডাউন মোড • কল ও পড়ার অ্যাপ বন্ধ"
+                            ),
+                            color = Color(0xFFFFE4E6),
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+                } else if (whitelistedPackages.isNotEmpty()) {
                     val context = LocalContext.current
                     val allowedApps = remember(whitelistedPackages) {
                         whitelistedPackages.mapNotNull { pkg ->
@@ -599,18 +634,20 @@ private fun LockScreenContent(
                             Text(bi(isBangla, if (isAmbientPlaying) "Rain On" else "Rain", "শব্দ"), maxLines = 1)
                         }
 
-                        FilledTonalButton(
-                            onClick = { showEmergencyDialog = true },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = Color(0x33FB7185),
-                                contentColor = Color(0xFFFFE4E6)
-                            )
-                        ) {
-                            Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(bi(isBangla, "Call", "কল"), maxLines = 1)
+                        if (!isLockdown) {
+                            FilledTonalButton(
+                                onClick = { showEmergencyDialog = true },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = Color(0x33FB7185),
+                                    contentColor = Color(0xFFFFE4E6)
+                                )
+                            ) {
+                                Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(bi(isBangla, "Call", "কল"), maxLines = 1)
+                            }
                         }
                     }
                 }
@@ -708,8 +745,8 @@ private fun LockScreenContent(
                 Text(
                     bi(
                         isBangla,
-                        "Lockdown mode cannot be cancelled early (max 12h). Emergency calls remain accessible.",
-                        "লকডাউন মোড সময় শেষের আগে বন্ধ করা যাবে না (সর্বোচ্চ ১২ ঘণ্টা)। জরুরি কল ব্যবহার করতে পারবেন।"
+                        "Lockdown mode cannot be cancelled early (max 12h). Emergency calls and study apps are disabled until the timer ends.",
+                        "লকডাউন মোড সময় শেষের আগে বন্ধ করা যাবে না (সর্বোচ্চ ১২ ঘণ্টা)। কল ও অনুমোদিত অ্যাপও বন্ধ থাকবে।"
                     )
                 )
             },
@@ -722,6 +759,7 @@ private fun LockScreenContent(
     if (showExitChallenge) {
         EarlyExitChallengeDialog(
             strictness = activeLock.strictness,
+            remainingClockText = clockText,
             isBangla = isBangla,
             onUnlocked = {
                 showExitChallenge = false
@@ -735,43 +773,13 @@ private fun LockScreenContent(
 @Composable
 private fun EarlyExitChallengeDialog(
     strictness: StrictnessLevel,
+    remainingClockText: String,
     isBangla: Boolean,
     onUnlocked: () -> Unit,
     onDismiss: () -> Unit
 ) {
     if (strictness == StrictnessLevel.STANDARD) {
-        var secondsLeft by remember { mutableIntStateOf(15) }
-        LaunchedEffect(Unit) {
-            while (secondsLeft > 0) {
-                delay(1000L)
-                secondsLeft--
-            }
-        }
-        AlertDialog(
-            onDismissRequest = onDismiss,
-            title = { Text(bi(isBangla, "Pause & Think", "একটু ভাবুন")) },
-            text = {
-                Text(
-                    bi(
-                        isBangla,
-                        "Wait $secondsLeft seconds to confirm unlocking early.",
-                        "আগে আনলক নিশ্চিত করতে $secondsLeft সেকেন্ড অপেক্ষা করুন।"
-                    )
-                )
-            },
-            confirmButton = {
-                Button(enabled = secondsLeft == 0, onClick = onUnlocked) {
-                    Text(bi(isBangla, "Unlock", "আনলক"))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismiss) {
-                    Text(bi(isBangla, "Keep Studying", "পড়া চালিয়ে যাই"))
-                }
-            }
-        )
-    } else {
-        // STRICT mode: 3 mental-ability / arithmetic puzzles
+        // STANDARD mode: 3 mental-ability / arithmetic puzzles
         var solvedCount by remember { mutableIntStateOf(0) }
         var a by remember { mutableIntStateOf(Random.nextInt(14, 49)) }
         var b by remember { mutableIntStateOf(Random.nextInt(12, 39)) }
@@ -782,7 +790,7 @@ private fun EarlyExitChallengeDialog(
         AlertDialog(
             onDismissRequest = onDismiss,
             title = {
-                Text(bi(isBangla, "Strict Challenge (${solvedCount + 1}/3)", "কঠোর চ্যালেঞ্জ (${solvedCount + 1}/3)"))
+                Text(bi(isBangla, "Standard Challenge (${solvedCount + 1}/3)", "সাধারণ চ্যালেঞ্জ (${solvedCount + 1}/3)"))
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -827,6 +835,166 @@ private fun EarlyExitChallengeDialog(
                 }
             }
         )
+    } else {
+        // STRICT mode: Multi-step Lockdown-grade friction (Motivational check -> 3-minute cooldown -> Focus pledge)
+        var step by remember { mutableIntStateOf(1) }
+        val quote = remember { BRUTAL_QUOTES[Random.nextInt(BRUTAL_QUOTES.size)] }
+
+        when (step) {
+            1 -> {
+                AlertDialog(
+                    onDismissRequest = onDismiss,
+                    title = {
+                        Text(bi(isBangla, "Step 1/3 • Are You Sure?", "ধাপ ১/৩ • আপনি কি নিশ্চিত?"))
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    text = "\"${if (isBangla) quote.bn else quote.en}\"",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontStyle = FontStyle.Italic,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                            Text(
+                                text = bi(
+                                    isBangla,
+                                    "Time left in this session: $remainingClockText.\nAre you truly sure you want to break your study commitment?",
+                                    "সেশনে বাকি সময়: $remainingClockText।\nআপনি কি সত্যিই পড়া মাঝপথে থামাতে চান?"
+                                ),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { step = 2 }) {
+                            Text(bi(isBangla, "Yes, Continue", "হ্যাঁ, এগিয়ে যান"))
+                        }
+                    },
+                    dismissButton = {
+                        Button(onClick = onDismiss) {
+                            Text(bi(isBangla, "Keep Studying", "পড়া চালিয়ে যাই"))
+                        }
+                    }
+                )
+            }
+
+            2 -> {
+                val totalCooldownSec = 180
+                var secondsLeft by remember { mutableIntStateOf(totalCooldownSec) }
+                var quoteIdx by remember { mutableIntStateOf(Random.nextInt(BRUTAL_QUOTES.size)) }
+                LaunchedEffect(Unit) {
+                    while (secondsLeft > 0) {
+                        delay(1000L)
+                        secondsLeft--
+                        if (secondsLeft % 15 == 0 && BRUTAL_QUOTES.size > 1) {
+                            quoteIdx = (quoteIdx + 1) % BRUTAL_QUOTES.size
+                        }
+                    }
+                }
+                val activeQuote = BRUTAL_QUOTES[quoteIdx]
+                val waitMins = secondsLeft / 60
+                val waitSecs = secondsLeft % 60
+                val waitClock = String.format(Locale.US, "%02d:%02d", waitMins, waitSecs)
+
+                AlertDialog(
+                    onDismissRequest = onDismiss,
+                    title = {
+                        Text(bi(isBangla, "Step 2/3 • Wait 3 Minutes", "ধাপ ২/৩ • ৩ মিনিট অপেক্ষা"))
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                text = bi(
+                                    isBangla,
+                                    "Please wait $waitClock. Closing this dialog resets the timer.",
+                                    "দয়া করে $waitClock অপেক্ষা করুন। এটি বন্ধ করলে সময় পুনরায় শুরু হবে।"
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            LinearProgressIndicator(
+                                progress = { (totalCooldownSec - secondsLeft) / totalCooldownSec.toFloat() },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    text = "\"${if (isBangla) activeQuote.bn else activeQuote.en}\"",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontStyle = FontStyle.Italic,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(enabled = secondsLeft == 0, onClick = { step = 3 }) {
+                            Text(
+                                if (secondsLeft == 0) bi(isBangla, "Next Step", "পরের ধাপ")
+                                else waitClock
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        Button(onClick = onDismiss) {
+                            Text(bi(isBangla, "Back to Study", "পড়ায় ফিরি"))
+                        }
+                    }
+                )
+            }
+
+            else -> {
+                var pledgeInput by remember { mutableStateOf("") }
+                val expectedPhrase = "QUIT STUDY"
+                val matchesPhrase = pledgeInput.trim().equals(expectedPhrase, ignoreCase = true)
+
+                AlertDialog(
+                    onDismissRequest = onDismiss,
+                    title = {
+                        Text(bi(isBangla, "Step 3/3 • Final Verification", "ধাপ ৩/৩ • চূড়ান্ত যাচাই"))
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = bi(
+                                    isBangla,
+                                    "Type \"$expectedPhrase\" below to unlock early:",
+                                    "আগে আনলক করতে নিচে \"$expectedPhrase\" লিখুন:"
+                                ),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            OutlinedTextField(
+                                value = pledgeInput,
+                                onValueChange = { pledgeInput = it },
+                                placeholder = { Text(expectedPhrase) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(enabled = matchesPhrase, onClick = onUnlocked) {
+                            Text(bi(isBangla, "Unlock Now", "আনলক করুন"))
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = onDismiss) {
+                            Text(bi(isBangla, "Keep Studying", "পড়া চালিয়ে যাই"))
+                        }
+                    }
+                )
+            }
+        }
     }
 }
 
