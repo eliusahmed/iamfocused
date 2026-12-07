@@ -63,6 +63,12 @@ class FocusLockService : Service() {
     @Volatile
     private var lastConfirmedAllowedExternalPkg: String? = null
 
+    @Volatile
+    private var escapeReassertAttempts: Int = 0
+
+    @Volatile
+    private var lastEscapePkg: String? = null
+
     private val screenWakeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val now = SystemClock.elapsedRealtime()
@@ -73,6 +79,7 @@ class FocusLockService : Service() {
                 dialerGraceUntilElapsedMs <= now
             ) {
                 lastOverlayLaunchMs = now
+                escapeReassertAttempts = 1
                 windowOverlay.show(activeSubjectLabel, formatRemainingClock()) { handleOverlayShieldTap() }
                 launchLockActivity()
             }
@@ -122,24 +129,25 @@ class FocusLockService : Service() {
             ACTION_REASSERT_LOCK -> {
                 val showShield = intent.getBooleanExtra(EXTRA_SHOW_WINDOW_SHIELD, true)
                 val now = SystemClock.elapsedRealtime()
-                if (
-                    activeEndElapsedMs > now &&
-                    !isPhoneCallActive() &&
-                    now - lastOverlayLaunchMs >= REASSERT_COOLDOWN_MS
-                ) {
-                    lastOverlayLaunchMs = now
+                if (activeEndElapsedMs > now && !isPhoneCallActive()) {
                     if (showShield) {
                         windowOverlay.show(activeSubjectLabel, formatRemainingClock()) {
                             handleOverlayShieldTap()
                         }
                     }
-                    launchLockActivity()
+                    if (now - lastOverlayLaunchMs >= REASSERT_COOLDOWN_MS && escapeReassertAttempts < MAX_REASSERT_ATTEMPTS) {
+                        lastOverlayLaunchMs = now
+                        escapeReassertAttempts++
+                        launchLockActivity()
+                    }
                 }
             }
 
             ACTION_LOCK_SCREEN_VISIBLE -> {
                 dialerGraceUntilElapsedMs = 0L
                 lastConfirmedAllowedExternalPkg = null
+                escapeReassertAttempts = 0
+                lastEscapePkg = null
                 windowOverlay.hide()
             }
 
@@ -188,6 +196,8 @@ class FocusLockService : Service() {
             activeSubjectLabel = state.subjectNameEn
             activeStrictness = state.strictness
             lastConfirmedAllowedExternalPkg = null
+            escapeReassertAttempts = 0
+            lastEscapePkg = null
             LockWatchdogScheduler.scheduleNext(this@FocusLockService)
             LockWatchdogJobService.schedule(this@FocusLockService)
             FocusWidgetProvider.requestUpdate(this@FocusLockService)
@@ -212,6 +222,8 @@ class FocusLockService : Service() {
             activeSubjectLabel = active.subjectNameEn
             activeStrictness = active.strictness
             lastConfirmedAllowedExternalPkg = null
+            escapeReassertAttempts = 0
+            lastEscapePkg = null
             LockWatchdogScheduler.scheduleNext(this@FocusLockService)
             LockWatchdogJobService.schedule(this@FocusLockService)
             FocusWidgetProvider.requestUpdate(this@FocusLockService)
@@ -264,21 +276,32 @@ class FocusLockService : Service() {
                     if (now < endElapsedMs) {
                         // Hide overlay only once LockOverlayActivity holds settled window focus (prevents show/hide ping-pong)
                         // or when an incoming/active call rings outside Lockdown.
-                        if (windowOverlay.isShowing() &&
-                            (LockOverlayActivity.hasSettledFocus || isPhoneCallActive())
-                        ) {
+                        if (LockOverlayActivity.hasSettledFocus) {
+                            escapeReassertAttempts = 0
+                            lastEscapePkg = null
+                            if (windowOverlay.isShowing()) {
+                                serviceScope.launch { windowOverlay.hide() }
+                            }
+                        } else if (windowOverlay.isShowing() && isPhoneCallActive()) {
                             serviceScope.launch { windowOverlay.hide() }
                         }
 
-                        if (pm.isInteractive) {
+                        if (pm.isInteractive && !LockOverlayActivity.hasSettledFocus) {
                             val fgPkg = queryForegroundPackage()
                             val needReassert = when {
                                 fgPkg == packageName -> {
                                     lastConfirmedAllowedExternalPkg = null
+                                    escapeReassertAttempts = 0
+                                    lastEscapePkg = null
+                                    false
+                                }
+                                fgPkg == SYSTEMUI_PACKAGE && LockOverlayActivity.isActivityStarted -> {
                                     false
                                 }
                                 fgPkg != null && isAllowedPackage(fgPkg) -> {
                                     lastConfirmedAllowedExternalPkg = fgPkg
+                                    escapeReassertAttempts = 0
+                                    lastEscapePkg = null
                                     false
                                 }
                                 fgPkg != null -> {
@@ -292,14 +315,29 @@ class FocusLockService : Service() {
                                     now >= dialerGraceUntilElapsedMs -> true
                                 else -> false
                             }
-                            if (needReassert && now - lastOverlayLaunchMs >= REASSERT_COOLDOWN_MS) {
-                                lastOverlayLaunchMs = now
-                                repo.incrementBlockedAttempts()
+                            if (needReassert) {
+                                val pkgChanged = fgPkg != null && fgPkg != lastEscapePkg
+                                if (pkgChanged) {
+                                    lastEscapePkg = fgPkg
+                                    escapeReassertAttempts = 0
+                                }
                                 val clock = formatClock(endElapsedMs - now)
+                                val wasShowing = windowOverlay.isShowing()
+                                if (!wasShowing) {
+                                    repo.incrementBlockedAttempts()
+                                }
                                 serviceScope.launch {
                                     windowOverlay.show(subjectLabel, clock) { handleOverlayShieldTap() }
                                 }
-                                launchLockActivity()
+                                // Attempt Activity relaunch at most twice per escape; afterwards keep the solid overlay
+                                // shield up without fighting Recents/animations in an infinite ping-pong loop.
+                                if (escapeReassertAttempts < MAX_REASSERT_ATTEMPTS &&
+                                    now - lastOverlayLaunchMs >= REASSERT_COOLDOWN_MS
+                                ) {
+                                    lastOverlayLaunchMs = now
+                                    escapeReassertAttempts++
+                                    launchLockActivity()
+                                }
                             }
                         }
                     }
@@ -361,8 +399,12 @@ class FocusLockService : Service() {
     }
 
     private fun handleOverlayShieldTap() {
-        windowOverlay.hide()
+        escapeReassertAttempts = 0
+        lastEscapePkg = null
         lastOverlayLaunchMs = SystemClock.elapsedRealtime()
+        if (LockOverlayActivity.hasSettledFocus) {
+            windowOverlay.hide()
+        }
         launchLockActivity()
     }
 
@@ -370,7 +412,6 @@ class FocusLockService : Service() {
         val intent = Intent(this, LockOverlayActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP or
                     Intent.FLAG_ACTIVITY_NO_ANIMATION
             )
@@ -564,6 +605,8 @@ class FocusLockService : Service() {
 
         private const val DIALER_GRACE_MS = 20_000L
         private const val REASSERT_COOLDOWN_MS = 900L
+        private const val MAX_REASSERT_ATTEMPTS = 2
+        private const val SYSTEMUI_PACKAGE = "com.android.systemui"
         private const val EXITED_ALLOWED_APP_SENTINEL = "__EXITED_ALLOWED_APP__"
         const val EXTRA_SHOW_WINDOW_SHIELD = "extra_show_window_shield"
 
