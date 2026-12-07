@@ -73,7 +73,7 @@ class FocusLockService : Service() {
                 dialerGraceUntilElapsedMs <= now
             ) {
                 lastOverlayLaunchMs = now
-                windowOverlay.show(activeSubjectLabel) { launchLockActivity() }
+                windowOverlay.show(activeSubjectLabel) { handleOverlayShieldTap() }
                 launchLockActivity()
             }
         }
@@ -129,7 +129,7 @@ class FocusLockService : Service() {
                 ) {
                     lastOverlayLaunchMs = now
                     if (showShield) {
-                        windowOverlay.show(activeSubjectLabel) { launchLockActivity() }
+                        windowOverlay.show(activeSubjectLabel) { handleOverlayShieldTap() }
                     }
                     launchLockActivity()
                 }
@@ -256,36 +256,43 @@ class FocusLockService : Service() {
             while (isActive) {
                 runCatching {
                     val now = SystemClock.elapsedRealtime()
-                    if (now < endElapsedMs && pm.isInteractive) {
-                        val fgPkg = queryForegroundPackage()
-                        val needReassert = when {
-                            fgPkg == packageName -> {
-                                lastConfirmedAllowedExternalPkg = null
-                                false
-                            }
-                            fgPkg != null && isAllowedPackage(fgPkg) -> {
-                                lastConfirmedAllowedExternalPkg = fgPkg
-                                false
-                            }
-                            fgPkg != null -> {
-                                lastConfirmedAllowedExternalPkg = null
-                                true
-                            }
-                            // UsageEvents window (20s) has no events: if lock UI is NOT visible and user isn't inside
-                            // a previously confirmed allowed external app or active call, they escaped to Home/another app.
-                            !LockOverlayActivity.isForegroundVisible &&
-                                lastConfirmedAllowedExternalPkg == null &&
-                                !isPhoneCallActive() &&
-                                now >= dialerGraceUntilElapsedMs -> true
-                            else -> false
+                    if (now < endElapsedMs) {
+                        // Never leave "Tap anywhere" shield stuck over LockOverlayActivity or an active incoming call
+                        if (windowOverlay.isShowing() &&
+                            (LockOverlayActivity.isForegroundVisible || isPhoneCallActive())
+                        ) {
+                            serviceScope.launch { windowOverlay.hide() }
                         }
-                        if (needReassert && now - lastOverlayLaunchMs >= REASSERT_COOLDOWN_MS) {
-                            lastOverlayLaunchMs = now
-                            repo.incrementBlockedAttempts()
-                            serviceScope.launch {
-                                windowOverlay.show(subjectLabel) { launchLockActivity() }
+
+                        if (pm.isInteractive) {
+                            val fgPkg = queryForegroundPackage()
+                            val needReassert = when {
+                                fgPkg == packageName -> {
+                                    lastConfirmedAllowedExternalPkg = null
+                                    false
+                                }
+                                fgPkg != null && isAllowedPackage(fgPkg) -> {
+                                    lastConfirmedAllowedExternalPkg = fgPkg
+                                    false
+                                }
+                                fgPkg != null -> {
+                                    lastConfirmedAllowedExternalPkg = null
+                                    true
+                                }
+                                !LockOverlayActivity.isForegroundVisible &&
+                                    lastConfirmedAllowedExternalPkg == null &&
+                                    !isPhoneCallActive() &&
+                                    now >= dialerGraceUntilElapsedMs -> true
+                                else -> false
                             }
-                            launchLockActivity()
+                            if (needReassert && now - lastOverlayLaunchMs >= REASSERT_COOLDOWN_MS) {
+                                lastOverlayLaunchMs = now
+                                repo.incrementBlockedAttempts()
+                                serviceScope.launch {
+                                    windowOverlay.show(subjectLabel) { handleOverlayShieldTap() }
+                                }
+                                launchLockActivity()
+                            }
                         }
                     }
                 }
@@ -332,6 +339,12 @@ class FocusLockService : Service() {
             )
         }
         super.onTaskRemoved(rootIntent)
+    }
+
+    private fun handleOverlayShieldTap() {
+        windowOverlay.hide()
+        lastOverlayLaunchMs = SystemClock.elapsedRealtime()
+        launchLockActivity()
     }
 
     private fun launchLockActivity() {
@@ -448,6 +461,11 @@ class FocusLockService : Service() {
             return inCallOrRinging || inDialerGrace
         }
 
+        // Allow third-party caller ID / call screen apps (e.g. Truecaller, Eyecon) while a call is ringing/active
+        if (inCallOrRinging && CALLER_ID_PACKAGES.contains(pkg)) {
+            return true
+        }
+
         // All other apps (including Settings, App Info, PackageInstaller, Play Store) stay blocked even during calls
         return false
     }
@@ -554,6 +572,14 @@ class FocusLockService : Service() {
             "com.android.dialer",
             "com.google.android.dialer",
             "com.samsung.android.dialer"
+        )
+
+        private val CALLER_ID_PACKAGES = setOf(
+            "com.truecaller",
+            "com.eyecon.global",
+            "com.callapp.contacts",
+            "com.hiya.star",
+            "com.sh.smart.caller"
         )
 
         fun createNotificationChannels(context: Context) {

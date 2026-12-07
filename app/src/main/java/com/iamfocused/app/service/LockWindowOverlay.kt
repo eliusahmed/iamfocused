@@ -21,6 +21,8 @@ class LockWindowOverlay(private val context: Context) {
     private var overlayView: LinearLayout? = null
     private var titleView: TextView? = null
 
+    fun isShowing(): Boolean = overlayView != null
+
     fun show(subjectLabel: String, onReturnClick: () -> Unit) {
         if (!PermissionHelper.hasOverlayPermission(context)) return
         if (overlayView != null) {

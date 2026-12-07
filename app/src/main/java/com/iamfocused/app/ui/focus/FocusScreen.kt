@@ -619,8 +619,8 @@ fun FocusScreen(
                 text = if (!lockdownAllowed) {
                     bi(
                         isBangla,
-                        "Lockdown is capped at 12h for safety. Sessions over 12h use Strict mode (3-min cooldown + pledge unlock).",
-                        "নিরাপত্তার জন্য লকডাউন সর্বোচ্চ ১২ ঘণ্টা। ১২ ঘণ্টার বেশি হলে কঠোর মোড (৩ মিনিট অপেক্ষা + অঙ্গীকার) চালু থাকবে।"
+                        "Lockdown is capped at 12h for safety. Sessions over 12h use Strict mode (no early unlock, calls & allowed apps enabled).",
+                        "নিরাপত্তার জন্য লকডাউন সর্বোচ্চ ১২ ঘণ্টা। ১২ ঘণ্টার বেশি হলে কঠোর মোড (আনলক বন্ধ, তবে কল ও অ্যাপ চালু) থাকবে।"
                     )
                 } else {
                     if (isBangla) strictness.descBn else strictness.descEn

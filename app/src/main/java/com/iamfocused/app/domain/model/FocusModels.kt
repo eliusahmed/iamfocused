@@ -7,14 +7,14 @@ enum class StrictnessLevel(val titleEn: String, val titleBn: String, val descEn:
     STANDARD(
         titleEn = "Standard",
         titleBn = "সাধারণ",
-        descEn = "Solve 3 math puzzles to unlock early",
-        descBn = "আগে বের হতে ৩টি অঙ্ক সমাধান করতে হবে"
+        descEn = "Motivational check, 3-min wait & pledge to unlock early",
+        descBn = "আগে বের হতে মোটিভেশনাল চেক, ৩ মিনিট অপেক্ষা ও অঙ্গীকার"
     ),
     STRICT(
         titleEn = "Strict",
         titleBn = "কঠোর",
-        descEn = "Harder lock: Motivational check, 3-min wait & pledge to unlock",
-        descBn = "কঠোর লক: মোটিভেশনাল চেক, ৩ মিনিট অপেক্ষা ও অঙ্গীকার"
+        descEn = "Cannot unlock early • Calls & allowed study apps stay open",
+        descBn = "সময় শেষের আগে খোলা যাবে না • কল ও অনুমোদিত অ্যাপ চলবে"
     ),
     LOCKDOWN(
         titleEn = "Lockdown",
