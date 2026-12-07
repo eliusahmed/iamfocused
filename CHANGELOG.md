@@ -4,11 +4,18 @@ All notable changes to **I Am Focused** (`com.iamfocused.app`) are documented in
 
 ## [1.0.2] - 2026-12-07
 
+### Highlights & UI
+- **Version Bump**: Updated app version to `1.0.2` (`versionCode = 2`).
+- **Subject Breakdown Chart Upgrade**: Replaced single-word `.take(7)` truncation with horizontally scrollable `80.dp` columns (stretching evenly when 1–3 subjects exist), aligned 2-line captions showing full English/বাংলা subject names, and interactive tap-to-highlight selection synced across the chart bars, breakdown rows, and header pill.
+
+### Battery & Recovery
+- **Screen-Off Battery Optimization**: Suspended foreground guard polling (`guardJob`) and countdown/notification IPC updates (`timerJob`) completely while the screen is off (`ACTION_SCREEN_OFF` / `isInteractive`), increased active guard interval to `250ms` and lock-screen clock updates to `1000ms`, capped lock-screen particle animation at ~30fps (`33ms` frame pacing with `22s`/`28s` aurora cycles), and backed off screen-off watchdog alarms to `120s`.
+- **Reliable Quick Settings Stop Recovery**: Added an instant `~1.5s` `onDestroy()` fast-recovery hook alongside exact `AlarmManager.setAlarmClock` (`8s` active / `120s` screen-off) and `JobScheduler` (`12–20s`) watchdogs with immediate `8s` resync on screen wake, preserving Android 12+ background lock recovery even when killed via `Active Apps -> Stop`.
+
 ### Fixes & Stability
-- Bumped app version to `1.0.2` (`versionCode = 2`).
-- Eliminated overlay/activity ping-pong loops during notifications, Recents, and external app launches by capping relaunch attempts (`MAX_REASSERT_ATTEMPTS = 2`), adding `hasSettledFocus` hysteresis (`320ms`), updating the live countdown timer in-place inside `LockWindowOverlay`, and dropping `FLAG_ACTIVITY_REORDER_TO_FRONT` / transition animations.
-- Reinforced immersive fullscreen lock bars (`android:windowFullscreen=true` + `OnApplyWindowInsetsListener` re-hide + `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`) and tuned QS-stop watchdog recovery from `12s` to `8s`.
-- Returned cleanly to `MainActivity` when a lock timer completes or is unlocked early from the lock screen (avoiding dismissing to the Home screen and preventing stale-flow bounce).
+- **Eliminated Overlay Ping-Pong Loops**: Capped relaunch attempts (`MAX_REASSERT_ATTEMPTS = 2`), added `hasSettledFocus` hysteresis (`320ms`), updated the live countdown timer in-place inside `LockWindowOverlay`, and removed `FLAG_ACTIVITY_REORDER_TO_FRONT` / transition animations during notifications, Recents, and external app switches.
+- **Reinforced Immersive Fullscreen Lock**: Applied `android:windowFullscreen=true`, `OnApplyWindowInsetsListener` bar re-hiding, and `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES` to keep system/QS bars locked down across custom ROMs and Android 15–17 devices.
+- **Clean Return to App**: Returned directly to `MainActivity` when a focus timer finishes naturally or is unlocked early instead of dismissing to the Home screen.
 
 ## [1.0.1] - 2026-12-07
 
