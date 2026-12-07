@@ -12,7 +12,7 @@ import com.iamfocused.app.ui.lockscreen.LockOverlayActivity
 object LockWatchdogScheduler {
 
     const val ACTION_WATCHDOG_TICK = "com.iamfocused.app.ACTION_WATCHDOG_TICK"
-    private const val WATCHDOG_INTERVAL_MS = 12_000L
+    private const val WATCHDOG_INTERVAL_MS = 8_000L
     private const val WATCHDOG_REQ_CODE = 4788
     private const val SHOW_LOCK_REQ_CODE = 4789
 

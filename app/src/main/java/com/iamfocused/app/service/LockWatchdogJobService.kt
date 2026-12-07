@@ -41,8 +41,8 @@ class LockWatchdogJobService : JobService() {
                 JOB_ID,
                 ComponentName(context, LockWatchdogJobService::class.java)
             )
-                .setMinimumLatency(12_000L)
-                .setOverrideDeadline(20_000L)
+                .setMinimumLatency(8_000L)
+                .setOverrideDeadline(14_000L)
                 .setPersisted(true)
                 .build()
             runCatching { js.schedule(info) }

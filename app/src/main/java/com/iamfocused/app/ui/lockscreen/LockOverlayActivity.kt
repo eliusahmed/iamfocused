@@ -12,6 +12,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.view.WindowManager
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -146,6 +147,13 @@ class LockOverlayActivity : ComponentActivity() {
         setShowWhenLocked(true)
         setTurnScreenOn(true)
         applyImmersiveLockBars()
+
+        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
+            if (insets.isVisible(WindowInsetsCompat.Type.statusBars())) {
+                view.post { applyImmersiveLockBars() }
+            }
+            ViewCompat.onApplyWindowInsets(view, insets)
+        }
 
         val initialDpLock = DeviceLockStateStore.read(this)
         isLockSessionActive = initialDpLock.isLocked && initialDpLock.endAtMs > System.currentTimeMillis()
