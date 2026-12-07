@@ -1,8 +1,11 @@
 package com.iamfocused.app.ui.stats
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -47,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.iamfocused.app.data.repository.StatsSnapshot
 import com.iamfocused.app.domain.model.AppLanguage
 import com.iamfocused.app.domain.model.UserSettings
@@ -311,6 +315,12 @@ fun StatsScreen(
         }
 
         // Subject-Wise Breakdown
+        var selectedSubjectId by remember(selectedRange, period.subjectBreakdown) {
+            mutableStateOf<Long?>(null)
+        }
+        val totalRangeMins = period.subjectBreakdown.sumOf { it.totalMinutes }.coerceAtLeast(1)
+        val activeSubject = period.subjectBreakdown.firstOrNull { it.subjectId == selectedSubjectId }
+
         GlassCard(
             shape = RoundedCornerShape(18.dp),
             accentTint = Color(0xFF818CF8)
@@ -328,23 +338,30 @@ fun StatsScreen(
                         text = bi(isBangla, "Subject Breakdown", "বিষয়ভিত্তিক বিশ্লেষণ"),
                         style = MaterialTheme.typography.titleMedium
                     )
-                    period.subjectBreakdown.firstOrNull()?.let { top ->
+                    val headerSubject = activeSubject ?: period.subjectBreakdown.firstOrNull()
+                    headerSubject?.let { subject ->
+                        Spacer(Modifier.width(8.dp))
+                        val subjectName = if (isBangla) subject.nameBn else subject.nameEn
+                        val sharePct = ((subject.totalMinutes * 100f) / totalRangeMins).toInt().coerceIn(0, 100)
+                        val pillText = if (activeSubject != null) {
+                            "$subjectName • ${formatDurationMinutes(subject.totalMinutes, isBangla)} ($sharePct%)"
+                        } else {
+                            bi(isBangla, "Top: $subjectName", "শীর্ষ: $subjectName")
+                        }
                         Box(
                             modifier = Modifier
+                                .weight(1f, fill = false)
                                 .clip(RoundedCornerShape(50))
-                                .background(Color(top.colorHex).copy(alpha = 0.18f))
+                                .background(Color(subject.colorHex).copy(alpha = if (activeSubject != null) 0.26f else 0.18f))
                                 .padding(horizontal = 10.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = bi(
-                                    isBangla,
-                                    "Top: ${top.nameEn}",
-                                    "শীর্ষ: ${top.nameBn}"
-                                ),
+                                text = pillText,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.SemiBold,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -361,73 +378,116 @@ fun StatsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
-                    val chartSubjects = period.subjectBreakdown.take(7)
+                    val chartSubjects = period.subjectBreakdown
                     val maxSubjectMins = chartSubjects.maxOf { it.totalMinutes }.coerceAtLeast(1)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(132.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.Bottom
-                    ) {
-                        chartSubjects.forEach { item ->
-                            val barColor = Color(item.colorHex)
-                            val barFraction = (item.totalMinutes.toFloat() / maxSubjectMins.toFloat()).coerceIn(0f, 1f)
-                            val rawName = if (isBangla) item.nameBn else item.nameEn
-                            val shortLabel = rawName.split(" ").firstOrNull().orEmpty().take(7)
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight(),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Bottom
-                            ) {
-                                Text(
-                                    text = formatCompactBarValue(item.totalMinutes, isBangla),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Box(
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val spacing = 10.dp
+                        val minColWidth = 80.dp
+                        val evenWidth = (maxWidth - spacing * (chartSubjects.size - 1)) / chartSubjects.size.coerceAtLeast(1)
+                        val colWidth = if (evenWidth > minColWidth) evenWidth else minColWidth
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .height(154.dp),
+                            horizontalArrangement = Arrangement.spacedBy(spacing),
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            chartSubjects.forEach { item ->
+                                val barColor = Color(item.colorHex)
+                                val barFraction = (item.totalMinutes.toFloat() / maxSubjectMins.toFloat()).coerceIn(0f, 1f)
+                                val isSelected = selectedSubjectId == item.subjectId
+                                val dimmed = selectedSubjectId != null && !isSelected
+                                val displayName = if (isBangla) item.nameBn else item.nameEn
+
+                                Column(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .width(20.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
-                                    contentAlignment = Alignment.BottomCenter
+                                        .width(colWidth)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (isSelected) barColor.copy(alpha = 0.12f) else Color.Transparent)
+                                        .clickable {
+                                            selectedSubjectId = if (isSelected) null else item.subjectId
+                                        }
+                                        .padding(horizontal = 3.dp, vertical = 4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Bottom
                                 ) {
+                                    Text(
+                                        text = formatCompactBarValue(item.totalMinutes, isBangla),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (dimmed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                        maxLines = 1
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .width(if (isSelected) 24.dp else 20.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+                                        contentAlignment = Alignment.BottomCenter
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .fillMaxHeight(barFraction.coerceAtLeast(0.08f))
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        listOf(
+                                                            barColor.copy(alpha = if (dimmed) 0.45f else 1f),
+                                                            barColor.copy(alpha = if (dimmed) 0.28f else 0.65f)
+                                                        )
+                                                    )
+                                                )
+                                        )
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    // Fixed 2-line height keeps every bar baseline level across short and long names
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .fillMaxHeight(barFraction.coerceAtLeast(0.08f))
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(
-                                                Brush.verticalGradient(
-                                                    listOf(barColor, barColor.copy(alpha = 0.65f))
-                                                )
-                                            )
-                                    )
+                                            .height(32.dp),
+                                        contentAlignment = Alignment.TopCenter
+                                    ) {
+                                        Text(
+                                            text = displayName,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 11.sp,
+                                                lineHeight = 13.sp
+                                            ),
+                                            color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = shortLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                             }
                         }
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
 
-                    val totalRangeMins = period.subjectBreakdown.sumOf { it.totalMinutes }.coerceAtLeast(1)
                     period.subjectBreakdown.forEach { item ->
                         val sharePct = ((item.totalMinutes * 100f) / totalRangeMins).toInt().coerceIn(0, 100)
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        val isSelected = selectedSubjectId == item.subjectId
+                        val itemColor = Color(item.colorHex)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSelected) itemColor.copy(alpha = 0.10f) else Color.Transparent)
+                                .clickable {
+                                    selectedSubjectId = if (isSelected) null else item.subjectId
+                                }
+                                .padding(horizontal = if (isSelected) 6.dp else 0.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -441,7 +501,7 @@ fun StatsScreen(
                                         modifier = Modifier
                                             .size(10.dp)
                                             .clip(CircleShape)
-                                            .background(Color(item.colorHex))
+                                            .background(itemColor)
                                     )
                                     Spacer(Modifier.width(8.dp))
                                     Text(
@@ -469,7 +529,7 @@ fun StatsScreen(
                             }
                             LinearProgressIndicator(
                                 progress = { item.totalMinutes.toFloat() / totalRangeMins.toFloat() },
-                                color = Color(item.colorHex),
+                                color = itemColor,
                                 trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
                                 modifier = Modifier
                                     .fillMaxWidth()
