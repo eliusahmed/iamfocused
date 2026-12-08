@@ -112,7 +112,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateDailyGoal(minutes: Int) {
         viewModelScope.launch {
-            repo.updateSettings { it.copy(dailyGoalMinutes = minutes.coerceIn(60, 960)) }
+            repo.updateSettings { it.copy(dailyGoalMinutes = minutes.coerceIn(60, 1440)) }
             com.iamfocused.app.widget.FocusWidgetProvider.requestUpdate(getApplication())
         }
     }

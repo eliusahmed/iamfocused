@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import com.iamfocused.app.BuildConfig
 import com.iamfocused.app.domain.model.AppLanguage
 import com.iamfocused.app.domain.model.StrictnessLevel
@@ -231,10 +232,10 @@ fun SettingsScreen(
                             )
                         }
                         Slider(
-                            value = (goalMinutes / 30).toFloat(),
-                            onValueChange = { goalMinutes = it.toInt() * 30 },
+                            value = (goalMinutes / 30f).coerceIn(2f, 48f),
+                            onValueChange = { goalMinutes = it.roundToInt().coerceIn(2, 48) * 30 },
                             onValueChangeFinished = { onUpdateDailyGoal(goalMinutes) },
-                            valueRange = 2f..28f
+                            valueRange = 2f..48f
                         )
                     }
                 }
