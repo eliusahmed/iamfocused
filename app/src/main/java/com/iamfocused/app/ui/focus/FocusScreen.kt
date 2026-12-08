@@ -2,6 +2,7 @@ package com.iamfocused.app.ui.focus
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,12 +59,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.drawable.toBitmap
 import com.iamfocused.app.data.local.db.SubjectEntity
 import com.iamfocused.app.domain.model.AppLanguage
 import com.iamfocused.app.domain.model.StrictnessLevel
@@ -632,65 +638,122 @@ fun FocusScreen(
 
         // Optional Whitelisted Study Apps Glass Card
         val isLockdownSelected = strictness == StrictnessLevel.LOCKDOWN
+        val focusContext = LocalContext.current
+        val previewAllowedApps = remember(settings.whitelistedPackages) {
+            settings.whitelistedPackages.mapNotNull { pkg ->
+                runCatching {
+                    val info = focusContext.packageManager.getApplicationInfo(pkg, 0)
+                    val label = focusContext.packageManager.getApplicationLabel(info).toString()
+                    pkg to label
+                }.getOrNull()
+            }.sortedBy { it.second.lowercase() }
+        }
         GlassCard(
             onClick = if (isLockdownSelected) null else onOpenWhitelist,
             shape = RoundedCornerShape(16.dp),
             accentTint = if (isLockdownSelected) Color(0xFFFB7185) else Color(0xFF818CF8),
             highlighted = isLockdownSelected || settings.whitelistedPackages.isNotEmpty()
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Apps,
-                        contentDescription = null,
-                        tint = if (isLockdownSelected) Color(0xFFFB7185) else MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = bi(isBangla, "Allowed Study Apps", "অনুমোদিত পড়ার অ্যাপ"),
-                            style = MaterialTheme.typography.titleMedium
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Apps,
+                            contentDescription = null,
+                            tint = if (isLockdownSelected) Color(0xFFFB7185) else MaterialTheme.colorScheme.primary
                         )
-                        val count = settings.whitelistedPackages.size
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = bi(isBangla, "Allowed Study Apps", "অনুমোদিত পড়ার অ্যাপ"),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            val count = settings.whitelistedPackages.size
+                            Text(
+                                text = when {
+                                    isLockdownSelected -> bi(
+                                        isBangla,
+                                        "Disabled in Lockdown mode (calls & apps blocked)",
+                                        "লকডাউন মোডে বন্ধ (কল ও সব অ্যাপ ব্লক)"
+                                    )
+                                    count == 0 -> bi(
+                                        isBangla,
+                                        "Tap to allow PDF, Dictionary, or MCQ apps",
+                                        "PDF, ডিকশনারি বা পড়ার অ্যাপ যোগ করতে ট্যাপ করুন"
+                                    )
+                                    else -> bi(
+                                        isBangla,
+                                        "$count study app(s) allowed • Re-locks on exit",
+                                        "$count টি অ্যাপ অনুমোদিত • বের হলেই অটো লক"
+                                    )
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (!isLockdownSelected) {
                         Text(
-                            text = when {
-                                isLockdownSelected -> bi(
-                                    isBangla,
-                                    "Disabled in Lockdown mode (calls & apps blocked)",
-                                    "লকডাউন মোডে বন্ধ (কল ও সব অ্যাপ ব্লক)"
-                                )
-                                count == 0 -> bi(
-                                    isBangla,
-                                    "Full phone lock (0 apps allowed)",
-                                    "সম্পূর্ণ ফোন লক (কোনো অ্যাপ অনুমোদিত নয়)"
-                                )
-                                else -> bi(
-                                    isBangla,
-                                    "$count study app(s) allowed • Re-locks on exit",
-                                    "$count টি অ্যাপ অনুমোদিত • বের হলেই অটো লক"
-                                )
+                            text = if (settings.whitelistedPackages.isEmpty()) {
+                                bi(isBangla, "Select", "বাছাই")
+                            } else {
+                                bi(isBangla, "Edit", "পরিবর্তন")
                             },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
-                if (!isLockdownSelected) {
-                    Text(
-                        text = bi(isBangla, "Edit", "পরিবর্তন"),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold
-                    )
+
+                if (!isLockdownSelected && previewAllowedApps.isNotEmpty()) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(previewAllowedApps, key = { it.first }) { (pkg, label) ->
+                            val iconBmp = remember(pkg) {
+                                runCatching {
+                                    focusContext.packageManager.getApplicationIcon(pkg)
+                                        .toBitmap(44, 44)
+                                        .asImageBitmap()
+                                }.getOrNull()
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.45f))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (iconBmp != null) {
+                                    Image(
+                                        bitmap = iconBmp,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                }
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
