@@ -126,6 +126,11 @@ class LockOverlayActivity : ComponentActivity() {
     @Volatile
     private var isInternalDialogOpen = false
 
+    @Volatile
+    private var lastAppliedCallUiActive = false
+
+    private var audioModeListener: AudioManager.OnModeChangedListener? = null
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val settledFocusNotifyRunnable = Runnable {
         if (hasWindowFocus() && isActivityStarted && isForegroundVisible && isLockSessionActive && !isFinishing) {
@@ -157,10 +162,19 @@ class LockOverlayActivity : ComponentActivity() {
         applyImmersiveLockBars()
 
         ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
-            if (insets.isVisible(WindowInsetsCompat.Type.statusBars())) {
+            if (insets.isVisible(WindowInsetsCompat.Type.statusBars()) && !isCallAudioActive()) {
                 view.post { applyImmersiveLockBars() }
             }
             ViewCompat.onApplyWindowInsets(view, insets)
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val listener = AudioManager.OnModeChangedListener {
+                mainHandler.post { syncCallBarsIfNeeded(force = true) }
+            }
+            audioModeListener = listener
+            runCatching { audio.addOnModeChangedListener(mainExecutor, listener) }
         }
 
         val initialDpLock = DeviceLockStateStore.read(this)
@@ -201,6 +215,7 @@ class LockOverlayActivity : ComponentActivity() {
                     isBangla = settings.language == AppLanguage.BANGLA,
                     soundPlayer = soundPlayer,
                     onDialogStateChanged = { open -> isInternalDialogOpen = open },
+                    onTick = { syncCallBarsIfNeeded(force = false) },
                     onLaunchStudyApp = { pkg ->
                         packageManager.getLaunchIntentForPackage(pkg)?.let { launchIntent ->
                             allowExternalSwitchUntilElapsedMs = SystemClock.elapsedRealtime() + EXTERNAL_SWITCH_GRACE_MS
@@ -325,15 +340,32 @@ class LockOverlayActivity : ComponentActivity() {
         runCatching { startActivity(intent) }
     }
 
-    private fun applyImmersiveLockBars() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
+    private fun syncCallBarsIfNeeded(force: Boolean) {
+        val callActive = isCallAudioActive()
+        if (force || callActive != lastAppliedCallUiActive) {
+            applyImmersiveLockBars()
         }
+    }
+
+    private fun applyImmersiveLockBars() {
+        val callActive = isCallAudioActive()
+        lastAppliedCallUiActive = callActive
         val controller = WindowCompat.getInsetsController(window, window.decorView)
-        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsetsCompat.Type.systemBars())
+        if (callActive) {
+            // Temporarily un-hide status bar so compact incoming-call heads-up banners
+            // (Xiaomi / HyperOS / Infinity-X / AOSP) render visibly and accept taps.
+            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            controller.show(WindowInsetsCompat.Type.statusBars())
+        } else {
+            window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        }
     }
 
     private fun isCallAudioActive(): Boolean {
@@ -364,6 +396,13 @@ class LockOverlayActivity : ComponentActivity() {
         hasSettledFocus = false
         cancelPendingFocusHandlers()
         soundPlayer.stop()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            audioModeListener?.let { listener ->
+                val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                runCatching { audio.removeOnModeChangedListener(listener) }
+            }
+            audioModeListener = null
+        }
         runCatching { unregisterReceiver(lockEndedReceiver) }
         super.onDestroy()
     }
@@ -393,6 +432,7 @@ private fun LockScreenContent(
     isBangla: Boolean,
     soundPlayer: AmbientSoundPlayer,
     onDialogStateChanged: (Boolean) -> Unit,
+    onTick: () -> Unit,
     onLaunchStudyApp: (String) -> Unit,
     onEmergencyCall: (String?) -> Unit,
     onUnlockConfirmed: () -> Unit
@@ -429,6 +469,7 @@ private fun LockScreenContent(
     LaunchedEffect(Unit) {
         while (true) {
             nowMs = System.currentTimeMillis()
+            onTick()
             delay(1000L)
         }
     }

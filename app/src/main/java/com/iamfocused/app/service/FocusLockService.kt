@@ -84,6 +84,8 @@ class FocusLockService : Service() {
 
     private val isScreenInteractive = MutableStateFlow(true)
 
+    private var audioModeListener: AudioManager.OnModeChangedListener? = null
+
     private val screenWakeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
@@ -96,20 +98,30 @@ class FocusLockService : Service() {
                     isScreenInteractive.value = true
                 }
             }
-            val now = SystemClock.elapsedRealtime()
-            if (activeEndElapsedMs <= now) return
+            if (activeEndElapsedMs <= SystemClock.elapsedRealtime()) return
             LockWatchdogScheduler.scheduleNext(this@FocusLockService)
-            if (isScreenInteractiveNow() &&
-                !LockOverlayActivity.isActivityStarted &&
-                lastConfirmedAllowedExternalPkg == null &&
-                now >= allowedAppLaunchGraceUntilElapsedMs &&
-                !isPhoneCallActive() &&
-                dialerGraceUntilElapsedMs <= now
-            ) {
-                lastOverlayLaunchMs = now
-                escapeReassertAttempts = 1
-                windowOverlay.show(activeSubjectLabel, formatRemainingClock()) { handleOverlayShieldTap() }
-                launchLockActivity()
+            // Short settle delay lets Telecom/InCallActivity set MODE_RINGTONE or resume before guard reasserts
+            serviceScope.launch {
+                delay(250L)
+                val now = SystemClock.elapsedRealtime()
+                if (activeEndElapsedMs <= now || !isScreenInteractiveNow()) return@launch
+                val fgInfo = queryForegroundInfo()
+                val fgAllowed = fgInfo != null && (
+                    isAllowedPackage(fgInfo.pkg, fgInfo.className) ||
+                        isAppLockOrBiometricPrompt(fgInfo.pkg, fgInfo.className)
+                    )
+                if (!LockOverlayActivity.isActivityStarted &&
+                    lastConfirmedAllowedExternalPkg == null &&
+                    now >= allowedAppLaunchGraceUntilElapsedMs &&
+                    !isPhoneCallActive() &&
+                    dialerGraceUntilElapsedMs <= now &&
+                    !fgAllowed
+                ) {
+                    lastOverlayLaunchMs = now
+                    escapeReassertAttempts = 1
+                    windowOverlay.show(activeSubjectLabel, formatRemainingClock()) { handleOverlayShieldTap() }
+                    launchLockActivity()
+                }
             }
         }
     }
@@ -130,6 +142,20 @@ class FocusLockService : Service() {
             addAction(Intent.ACTION_USER_PRESENT)
         }
         runCatching { registerReceiver(screenWakeReceiver, filter) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val listener = AudioManager.OnModeChangedListener { mode ->
+                if (activeStrictness != StrictnessLevel.LOCKDOWN &&
+                    (mode == AudioManager.MODE_RINGTONE ||
+                        mode == AudioManager.MODE_IN_CALL ||
+                        mode == AudioManager.MODE_IN_COMMUNICATION)
+                ) {
+                    windowOverlay.hide()
+                }
+            }
+            audioModeListener = listener
+            runCatching { audio.addOnModeChangedListener(mainExecutor, listener) }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -229,7 +255,9 @@ class FocusLockService : Service() {
     ) {
         val repo = (application as FocusedApp).container.repository
         serviceScope.launch {
-            val prevDnd = if (enableDnd) applyFocusDnd() else -1
+            val prevDnd = if (enableDnd) {
+                applyFocusDnd(allowCallsAndCompactAlert = strictness != StrictnessLevel.LOCKDOWN)
+            } else -1
             val state = repo.startLockSession(
                 subjectId = subjectId,
                 slotId = slotId,
@@ -365,7 +393,7 @@ class FocusLockService : Service() {
                                 fgPkg == SYSTEMUI_PACKAGE && LockOverlayActivity.isActivityStarted -> {
                                     false
                                 }
-                                fgPkg != null && isAllowedPackage(fgPkg) -> {
+                                fgPkg != null && isAllowedPackage(fgPkg, fgClass) -> {
                                     lastConfirmedAllowedExternalPkg = fgPkg
                                     pendingAllowedLaunchPkg = null
                                     allowedAppLaunchGraceUntilElapsedMs = 0L
@@ -633,7 +661,7 @@ class FocusLockService : Service() {
             audio.mode == AudioManager.MODE_IN_COMMUNICATION
     }
 
-    private fun isAllowedPackage(pkg: String): Boolean {
+    private fun isAllowedPackage(pkg: String, className: String? = null): Boolean {
         if (pkg == EXITED_ALLOWED_APP_SENTINEL) return false
         if (pkg == packageName) return true
         if (NEVER_ALLOW_PACKAGES.contains(pkg)) return false
@@ -646,17 +674,18 @@ class FocusLockService : Service() {
         val whitelist = DeviceLockStateStore.readWhitelist(this)
         if (whitelist.contains(pkg)) return true
 
+        // Dedicated InCall / Telecom packages only host active or incoming call screens
+        if (INCALL_PACKAGES.contains(pkg)) {
+            return true
+        }
+
         val inCallOrRinging = isPhoneCallActive()
         val inDialerGrace = SystemClock.elapsedRealtime() < dialerGraceUntilElapsedMs
-
-        if (INCALL_PACKAGES.contains(pkg)) {
-            return inCallOrRinging || inDialerGrace
-        }
 
         val telecom = getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
         val defaultDialer = telecom?.defaultDialerPackage
         if (pkg == defaultDialer || DIALER_PACKAGES.contains(pkg)) {
-            return inCallOrRinging || inDialerGrace
+            return inCallOrRinging || inDialerGrace || isCallScreenClass(className)
         }
 
         // Allow third-party caller ID / call screen apps (e.g. Truecaller, Eyecon) while a call is ringing/active
@@ -668,10 +697,42 @@ class FocusLockService : Service() {
         return false
     }
 
-    private fun applyFocusDnd(): Int {
+    private fun isCallScreenClass(className: String?): Boolean {
+        if (className.isNullOrBlank()) return false
+        val cls = className.lowercase(Locale.US)
+        return CALL_CLASS_KEYWORDS.any { cls.contains(it) }
+    }
+
+    private fun applyFocusDnd(allowCallsAndCompactAlert: Boolean): Int {
         if (!PermissionHelper.hasDndPolicyAccess(this)) return -1
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val previous = nm.currentInterruptionFilter
+        if (allowCallsAndCompactAlert) {
+            runCatching {
+                val currentPolicy = nm.notificationPolicy
+                DeviceLockStateStore.savePreviousDndPolicy(this, currentPolicy)
+                val updatedCats = currentPolicy.priorityCategories or
+                    NotificationManager.Policy.PRIORITY_CATEGORY_CALLS or
+                    NotificationManager.Policy.PRIORITY_CATEGORY_REPEAT_CALLERS
+                val updatedPolicy = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val allowBannerMask = NotificationManager.Policy.SUPPRESSED_EFFECT_PEEK or
+                        NotificationManager.Policy.SUPPRESSED_EFFECT_FULL_SCREEN_INTENT
+                    NotificationManager.Policy(
+                        updatedCats,
+                        NotificationManager.Policy.PRIORITY_SENDERS_ANY,
+                        currentPolicy.priorityMessageSenders,
+                        currentPolicy.suppressedVisualEffects and allowBannerMask.inv()
+                    )
+                } else {
+                    NotificationManager.Policy(
+                        updatedCats,
+                        NotificationManager.Policy.PRIORITY_SENDERS_ANY,
+                        currentPolicy.priorityMessageSenders
+                    )
+                }
+                nm.notificationPolicy = updatedPolicy
+            }
+        }
         if (previous != NotificationManager.INTERRUPTION_FILTER_PRIORITY) {
             nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
         }
@@ -679,9 +740,14 @@ class FocusLockService : Service() {
     }
 
     private fun restoreDnd(previousFilter: Int) {
-        if (previousFilter < 0 || !PermissionHelper.hasDndPolicyAccess(this)) return
+        if (!PermissionHelper.hasDndPolicyAccess(this)) return
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        runCatching { nm.setInterruptionFilter(previousFilter) }
+        DeviceLockStateStore.takePreviousDndPolicy(this)?.let { prevPolicy ->
+            runCatching { nm.notificationPolicy = prevPolicy }
+        }
+        if (previousFilter >= 0) {
+            runCatching { nm.setInterruptionFilter(previousFilter) }
+        }
     }
 
     private fun buildNotification(remainingMs: Long, subjectLabel: String): Notification {
@@ -715,6 +781,13 @@ class FocusLockService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            audioModeListener?.let { listener ->
+                val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                runCatching { audio.removeOnModeChangedListener(listener) }
+            }
+            audioModeListener = null
+        }
         runCatching { unregisterReceiver(screenWakeReceiver) }
         timerJob?.cancel()
         guardJob?.cancel()
@@ -820,9 +893,22 @@ class FocusLockService : Service() {
         const val EXTRA_STRICTNESS = "extra_strictness"
         const val EXTRA_ENABLE_DND = "extra_enable_dnd"
 
+        private val CALL_CLASS_KEYWORDS = listOf(
+            "incall",
+            "callui",
+            "callactivity",
+            "answer",
+            "returntocall",
+            "videocall",
+            "voip"
+        )
+
         private val INCALL_PACKAGES = setOf(
             "com.android.incallui",
             "com.samsung.android.incallui",
+            "com.oplus.incallui",
+            "com.coloros.incallui",
+            "com.miui.incallui",
             "com.android.server.telecom",
             "com.android.phone",
             "com.android.emergency"
@@ -831,7 +917,12 @@ class FocusLockService : Service() {
         private val DIALER_PACKAGES = setOf(
             "com.android.dialer",
             "com.google.android.dialer",
-            "com.samsung.android.dialer"
+            "com.samsung.android.dialer",
+            "com.oplus.dialer",
+            "com.coloros.dialer",
+            "com.oneplus.dialer",
+            "com.android.contacts",
+            "com.miui.contacts"
         )
 
         private val CALLER_ID_PACKAGES = setOf(

@@ -1,6 +1,8 @@
 package com.iamfocused.app.data.local.prefs
 
+import android.app.NotificationManager
 import android.content.Context
+import android.os.Build
 import com.iamfocused.app.domain.model.ActiveLockState
 import com.iamfocused.app.domain.model.StrictnessLevel
 
@@ -21,6 +23,11 @@ object DeviceLockStateStore {
     private const val KEY_END_AT = "end_at"
     private const val KEY_STRICTNESS = "strictness"
     private const val KEY_PREV_DND = "prev_dnd"
+    private const val KEY_HAS_PREV_DND_POLICY = "has_prev_dnd_policy"
+    private const val KEY_PREV_DND_CATS = "prev_dnd_cats"
+    private const val KEY_PREV_DND_CALLS = "prev_dnd_calls"
+    private const val KEY_PREV_DND_MSGS = "prev_dnd_msgs"
+    private const val KEY_PREV_DND_EFFECTS = "prev_dnd_effects"
     private const val KEY_WHITELIST = "whitelisted_packages"
 
     private fun prefs(context: Context) =
@@ -74,6 +81,33 @@ object DeviceLockStateStore {
 
     fun readWhitelist(context: Context): Set<String> {
         return prefs(context).getStringSet(KEY_WHITELIST, emptySet())?.toSet() ?: emptySet()
+    }
+
+    fun savePreviousDndPolicy(context: Context, policy: NotificationManager.Policy) {
+        val p = prefs(context)
+        if (p.getBoolean(KEY_HAS_PREV_DND_POLICY, false)) return
+        p.edit()
+            .putBoolean(KEY_HAS_PREV_DND_POLICY, true)
+            .putInt(KEY_PREV_DND_CATS, policy.priorityCategories)
+            .putInt(KEY_PREV_DND_CALLS, policy.priorityCallSenders)
+            .putInt(KEY_PREV_DND_MSGS, policy.priorityMessageSenders)
+            .putInt(KEY_PREV_DND_EFFECTS, policy.suppressedVisualEffects)
+            .commit()
+    }
+
+    fun takePreviousDndPolicy(context: Context): NotificationManager.Policy? {
+        val p = prefs(context)
+        if (!p.getBoolean(KEY_HAS_PREV_DND_POLICY, false)) return null
+        val cats = p.getInt(KEY_PREV_DND_CATS, 0)
+        val calls = p.getInt(KEY_PREV_DND_CALLS, NotificationManager.Policy.PRIORITY_SENDERS_ANY)
+        val msgs = p.getInt(KEY_PREV_DND_MSGS, NotificationManager.Policy.PRIORITY_SENDERS_CONTACTS)
+        val effects = p.getInt(KEY_PREV_DND_EFFECTS, 0)
+        p.edit().putBoolean(KEY_HAS_PREV_DND_POLICY, false).commit()
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            NotificationManager.Policy(cats, calls, msgs, effects)
+        } else {
+            NotificationManager.Policy(cats, calls, msgs)
+        }
     }
 }
 
