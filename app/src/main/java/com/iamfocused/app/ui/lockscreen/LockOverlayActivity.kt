@@ -85,6 +85,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
@@ -150,7 +151,9 @@ class LockOverlayActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setShowWhenLocked(true)
-        setTurnScreenOn(true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setTurnScreenOn(false)
+        }
         applyImmersiveLockBars()
 
         ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
@@ -202,6 +205,7 @@ class LockOverlayActivity : ComponentActivity() {
                         packageManager.getLaunchIntentForPackage(pkg)?.let { launchIntent ->
                             allowExternalSwitchUntilElapsedMs = SystemClock.elapsedRealtime() + EXTERNAL_SWITCH_GRACE_MS
                             cancelPendingFocusHandlers()
+                            FocusLockService.grantAllowedAppLaunchGrace(this, pkg)
                             launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             runCatching { startActivity(launchIntent) }
                         }
@@ -377,7 +381,7 @@ class LockOverlayActivity : ComponentActivity() {
         var hasSettledFocus: Boolean = false
             private set
 
-        private const val EXTERNAL_SWITCH_GRACE_MS = 2_500L
+        private const val EXTERNAL_SWITCH_GRACE_MS = 4_000L
         private const val FOCUS_SETTLE_HIDE_MS = 320L
     }
 }
@@ -693,28 +697,40 @@ private fun LockScreenContent(
                             onClick = { showCalculator = true },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
                             colors = ButtonDefaults.filledTonalButtonColors(
                                 containerColor = Color(0x3338BDF8),
                                 contentColor = Color(0xFFE0F2FE)
                             )
                         ) {
-                            Icon(Icons.Rounded.Calculate, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(bi(isBangla, "Calc", "ক্যালক"), maxLines = 1)
+                            Icon(Icons.Rounded.Calculate, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = bi(isBangla, "Calc", "ক্যালক"),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
 
                         FilledTonalButton(
                             onClick = { isAmbientPlaying = soundPlayer.toggle(scope) },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
                             colors = ButtonDefaults.filledTonalButtonColors(
                                 containerColor = if (isAmbientPlaying) Color(0x6610B981) else Color(0x33A78BFA),
                                 contentColor = Color.White
                             )
                         ) {
-                            Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(bi(isBangla, if (isAmbientPlaying) "Rain On" else "Rain", "শব্দ"), maxLines = 1)
+                            Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = bi(isBangla, if (isAmbientPlaying) "Rain On" else "Rain", "শব্দ"),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
 
                         if (!isLockdown) {
@@ -722,14 +738,20 @@ private fun LockScreenContent(
                                 onClick = { showEmergencyDialog = true },
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
                                 colors = ButtonDefaults.filledTonalButtonColors(
                                     containerColor = Color(0x33FB7185),
                                     contentColor = Color(0xFFFFE4E6)
                                 )
                             ) {
-                                Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(bi(isBangla, "Call", "কল"), maxLines = 1)
+                                Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = bi(isBangla, "Call", "কল"),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }

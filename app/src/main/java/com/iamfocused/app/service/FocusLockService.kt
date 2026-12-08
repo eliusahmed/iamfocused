@@ -59,6 +59,12 @@ class FocusLockService : Service() {
     private var dialerGraceUntilElapsedMs: Long = 0L
 
     @Volatile
+    private var allowedAppLaunchGraceUntilElapsedMs: Long = 0L
+
+    @Volatile
+    private var pendingAllowedLaunchPkg: String? = null
+
+    @Volatile
     private var activeSubjectLabel: String = "Study Focus"
 
     @Volatile
@@ -83,6 +89,7 @@ class FocusLockService : Service() {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     isScreenInteractive.value = false
+                    windowOverlay.hide()
                     return
                 }
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
@@ -92,8 +99,10 @@ class FocusLockService : Service() {
             val now = SystemClock.elapsedRealtime()
             if (activeEndElapsedMs <= now) return
             LockWatchdogScheduler.scheduleNext(this@FocusLockService)
-            if (!LockOverlayActivity.isActivityStarted &&
+            if (isScreenInteractiveNow() &&
+                !LockOverlayActivity.isActivityStarted &&
                 lastConfirmedAllowedExternalPkg == null &&
+                now >= allowedAppLaunchGraceUntilElapsedMs &&
                 !isPhoneCallActive() &&
                 dialerGraceUntilElapsedMs <= now
             ) {
@@ -152,7 +161,7 @@ class FocusLockService : Service() {
             ACTION_REASSERT_LOCK -> {
                 val showShield = intent.getBooleanExtra(EXTRA_SHOW_WINDOW_SHIELD, true)
                 val now = SystemClock.elapsedRealtime()
-                if (activeEndElapsedMs > now && !isPhoneCallActive()) {
+                if (activeEndElapsedMs > now && isScreenInteractiveNow() && !isPhoneCallActive()) {
                     if (showShield) {
                         windowOverlay.show(activeSubjectLabel, formatRemainingClock()) {
                             handleOverlayShieldTap()
@@ -168,6 +177,8 @@ class FocusLockService : Service() {
 
             ACTION_LOCK_SCREEN_VISIBLE -> {
                 dialerGraceUntilElapsedMs = 0L
+                allowedAppLaunchGraceUntilElapsedMs = 0L
+                pendingAllowedLaunchPkg = null
                 lastConfirmedAllowedExternalPkg = null
                 escapeReassertAttempts = 0
                 lastEscapePkg = null
@@ -177,6 +188,18 @@ class FocusLockService : Service() {
             ACTION_GRANT_DIALER_GRACE -> {
                 if (activeStrictness != StrictnessLevel.LOCKDOWN) {
                     dialerGraceUntilElapsedMs = SystemClock.elapsedRealtime() + DIALER_GRACE_MS
+                }
+            }
+
+            ACTION_ALLOW_APP_LAUNCH_GRACE -> {
+                val pkg = intent.getStringExtra(EXTRA_ALLOWED_PKG)
+                val whitelist = DeviceLockStateStore.readWhitelist(this)
+                if (activeStrictness != StrictnessLevel.LOCKDOWN && pkg != null && whitelist.contains(pkg)) {
+                    pendingAllowedLaunchPkg = pkg
+                    allowedAppLaunchGraceUntilElapsedMs = SystemClock.elapsedRealtime() + ALLOWED_APP_LAUNCH_GRACE_MS
+                    escapeReassertAttempts = 0
+                    lastEscapePkg = null
+                    windowOverlay.hide()
                 }
             }
 
@@ -327,10 +350,14 @@ class FocusLockService : Service() {
                         }
 
                         if (!LockOverlayActivity.hasSettledFocus) {
-                            val fgPkg = queryForegroundPackage()
+                            val fgInfo = queryForegroundInfo()
+                            val fgPkg = fgInfo?.pkg
+                            val fgClass = fgInfo?.className
                             val needReassert = when {
                                 fgPkg == packageName -> {
                                     lastConfirmedAllowedExternalPkg = null
+                                    pendingAllowedLaunchPkg = null
+                                    allowedAppLaunchGraceUntilElapsedMs = 0L
                                     escapeReassertAttempts = 0
                                     lastEscapePkg = null
                                     false
@@ -340,19 +367,29 @@ class FocusLockService : Service() {
                                 }
                                 fgPkg != null && isAllowedPackage(fgPkg) -> {
                                     lastConfirmedAllowedExternalPkg = fgPkg
+                                    pendingAllowedLaunchPkg = null
+                                    allowedAppLaunchGraceUntilElapsedMs = 0L
+                                    escapeReassertAttempts = 0
+                                    lastEscapePkg = null
+                                    false
+                                }
+                                fgPkg != null && isAppLockOrBiometricPrompt(fgPkg, fgClass) -> {
                                     escapeReassertAttempts = 0
                                     lastEscapePkg = null
                                     false
                                 }
                                 fgPkg != null -> {
                                     lastConfirmedAllowedExternalPkg = null
+                                    pendingAllowedLaunchPkg = null
+                                    allowedAppLaunchGraceUntilElapsedMs = 0L
                                     true
                                 }
                                 // Only reassert on empty 20s UsageEvents when Activity is actually stopped (not during shade pull)
                                 !LockOverlayActivity.isActivityStarted &&
                                     lastConfirmedAllowedExternalPkg == null &&
                                     !isPhoneCallActive() &&
-                                    now >= dialerGraceUntilElapsedMs -> true
+                                    now >= dialerGraceUntilElapsedMs &&
+                                    now >= allowedAppLaunchGraceUntilElapsedMs -> true
                                 else -> false
                             }
                             if (needReassert) {
@@ -468,7 +505,11 @@ class FocusLockService : Service() {
         launchLockActivity()
     }
 
+    private fun isScreenInteractiveNow(): Boolean =
+        (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+
     private fun launchLockActivity() {
+        if (!isScreenInteractiveNow()) return
         val intent = Intent(this, LockOverlayActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -479,7 +520,7 @@ class FocusLockService : Service() {
         runCatching { startActivity(intent) }
     }
 
-    private fun queryForegroundPackage(): String? {
+    private fun queryForegroundInfo(): ForegroundAppInfo? {
         if (!PermissionHelper.hasUsageStatsPermission(this)) return null
         val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
         val end = System.currentTimeMillis()
@@ -489,6 +530,7 @@ class FocusLockService : Service() {
         val whitelist = DeviceLockStateStore.readWhitelist(this)
         val activeWhitelistedKeys = mutableSetOf<String>()
         var latestResumedPkg: String? = null
+        var latestResumedClass: String? = null
         var latestResumedTime = 0L
         var latestPausedPkg: String? = null
         var latestPausedTime = 0L
@@ -519,6 +561,7 @@ class FocusLockService : Service() {
                 if (event.timeStamp >= latestResumedTime) {
                     latestResumedTime = event.timeStamp
                     latestResumedPkg = pkg
+                    latestResumedClass = event.className
                 }
             } else if (isPause || isStop) {
                 activeWhitelistedKeys.remove(activityKey)
@@ -531,7 +574,7 @@ class FocusLockService : Service() {
 
         // Keep whitelisted app allowed while any of its activities stays resumed (handles internal A->B transitions)
         if (latestResumedPkg != null && whitelist.contains(latestResumedPkg) && activeWhitelistedKeys.isNotEmpty()) {
-            return latestResumedPkg
+            return ForegroundAppInfo(latestResumedPkg, latestResumedClass)
         }
 
         // If user just exited a whitelisted app (e.g. Home/Recents/gesture) without another app resuming yet,
@@ -540,12 +583,46 @@ class FocusLockService : Service() {
             latestPausedTime > latestResumedTime &&
             latestPausedPkg != null &&
             whitelist.contains(latestPausedPkg) &&
-            (end - latestPausedTime) > 450L
+            (end - latestPausedTime) > 450L &&
+            SystemClock.elapsedRealtime() >= allowedAppLaunchGraceUntilElapsedMs
         ) {
-            return EXITED_ALLOWED_APP_SENTINEL
+            return ForegroundAppInfo(EXITED_ALLOWED_APP_SENTINEL, null)
         }
 
-        return latestResumedPkg
+        return latestResumedPkg?.let { ForegroundAppInfo(it, latestResumedClass) }
+    }
+
+    /**
+     * Allows OS App Lock / Biometric / Fingerprint / PIN confirmation overlays to finish
+     * when launching or actively using a whitelisted study app or emergency dialer.
+     */
+    private fun isAppLockOrBiometricPrompt(pkg: String, className: String?): Boolean {
+        if (pkg == EXITED_ALLOWED_APP_SENTINEL || activeStrictness == StrictnessLevel.LOCKDOWN) {
+            return false
+        }
+        val now = SystemClock.elapsedRealtime()
+        val hasAuthContext =
+            now < allowedAppLaunchGraceUntilElapsedMs ||
+                now < dialerGraceUntilElapsedMs ||
+                lastConfirmedAllowedExternalPkg != null
+        if (!hasAuthContext) return false
+
+        val clsLower = className.orEmpty().lowercase(Locale.US)
+        val pkgLower = pkg.lowercase(Locale.US)
+        val classMatchesAuth = AUTH_CLASS_KEYWORDS.any { clsLower.contains(it) }
+
+        // Keep general Settings, App Info, PackageInstaller, and Play Store strictly blocked;
+        // permit Settings only for its ConfirmDeviceCredential / Biometric / AppLock prompt.
+        if (NEVER_ALLOW_PACKAGES.contains(pkg)) {
+            return pkg == "com.android.settings" && classMatchesAuth
+        }
+
+        if (pkg == SYSTEMUI_PACKAGE) return true
+
+        return classMatchesAuth ||
+            APP_LOCK_PACKAGES.contains(pkg) ||
+            pkgLower.contains("applock") ||
+            pkgLower.contains("biometric")
     }
 
     private fun isPhoneCallActive(): Boolean {
@@ -668,16 +745,67 @@ class FocusLockService : Service() {
         const val ACTION_REASSERT_LOCK = "com.iamfocused.app.ACTION_REASSERT_LOCK"
         const val ACTION_LOCK_SCREEN_VISIBLE = "com.iamfocused.app.ACTION_LOCK_SCREEN_VISIBLE"
         const val ACTION_GRANT_DIALER_GRACE = "com.iamfocused.app.ACTION_GRANT_DIALER_GRACE"
+        const val ACTION_ALLOW_APP_LAUNCH_GRACE = "com.iamfocused.app.ACTION_ALLOW_APP_LAUNCH_GRACE"
         const val ACTION_STOP_EARLY = "com.iamfocused.app.ACTION_STOP_EARLY"
         const val ACTION_LOCK_ENDED = "com.iamfocused.app.ACTION_LOCK_ENDED"
 
         private const val DIALER_GRACE_MS = 20_000L
+        private const val ALLOWED_APP_LAUNCH_GRACE_MS = 20_000L
         private const val REASSERT_COOLDOWN_MS = 900L
         private const val MAX_REASSERT_ATTEMPTS = 2
         private const val SYSTEMUI_PACKAGE = "com.android.systemui"
         private const val EXITED_ALLOWED_APP_SENTINEL = "__EXITED_ALLOWED_APP__"
         const val EXTRA_SHOW_WINDOW_SHIELD = "extra_show_window_shield"
         const val EXTRA_RETURN_TO_APP = "extra_return_to_app"
+        const val EXTRA_ALLOWED_PKG = "extra_allowed_pkg"
+
+        private val AUTH_CLASS_KEYWORDS = listOf(
+            "applock",
+            "app_lock",
+            "biometric",
+            "fingerprint",
+            "faceunlock",
+            "confirmlock",
+            "confirmdevicecredential",
+            "confirmpassword",
+            "verifypassword",
+            "privacyprotect",
+            "lockconfirm",
+            "patternlock",
+            "pinlock",
+            "credential",
+            "authcontainer",
+            "authactivity",
+            "keyguardconfirm"
+        )
+
+        private val APP_LOCK_PACKAGES = setOf(
+            "com.miui.securitycenter",
+            "com.miui.guardprovider",
+            "com.oplus.safecenter",
+            "com.coloros.safecenter",
+            "com.oplus.securitypermission",
+            "com.oneplus.applock",
+            "com.nothing.applock",
+            "com.nothing.securitycenter",
+            "com.samsung.android.biometrics.app.setting",
+            "com.samsung.android.knox.containercore",
+            "com.iqoo.secure",
+            "com.vivo.abe",
+            "com.vivo.permissionmanager",
+            "com.huawei.systemmanager",
+            "com.hihonor.systemmanager",
+            "com.transsion.applock",
+            "com.motorola.applock",
+            "com.asus.mobilemanager",
+            "com.lenovo.security",
+            "com.google.android.gms"
+        )
+
+        private data class ForegroundAppInfo(
+            val pkg: String,
+            val className: String?
+        )
 
         private val NEVER_ALLOW_PACKAGES = setOf(
             "com.android.settings",
@@ -787,6 +915,14 @@ class FocusLockService : Service() {
         fun grantDialerGrace(context: Context) {
             val intent = Intent(context, FocusLockService::class.java).apply {
                 action = ACTION_GRANT_DIALER_GRACE
+            }
+            runCatching { context.startService(intent) }
+        }
+
+        fun grantAllowedAppLaunchGrace(context: Context, packageName: String) {
+            val intent = Intent(context, FocusLockService::class.java).apply {
+                action = ACTION_ALLOW_APP_LAUNCH_GRACE
+                putExtra(EXTRA_ALLOWED_PKG, packageName)
             }
             runCatching { context.startService(intent) }
         }
