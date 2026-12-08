@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import androidx.core.content.ContextCompat
@@ -18,7 +19,8 @@ data class PermissionStatus(
     val hasUsageStats: Boolean,
     val hasDndAccess: Boolean,
     val hasExactAlarms: Boolean,
-    val hasNotifications: Boolean
+    val hasNotifications: Boolean,
+    val hasBatteryUnrestricted: Boolean = false
 ) {
     val isCoreLockReady: Boolean get() = hasOverlay && hasUsageStats && hasExactAlarms
 }
@@ -30,8 +32,14 @@ object PermissionHelper {
         hasUsageStats = hasUsageStatsPermission(context),
         hasDndAccess = hasDndPolicyAccess(context),
         hasExactAlarms = canScheduleExactAlarms(context),
-        hasNotifications = hasNotificationPermission(context)
+        hasNotifications = hasNotificationPermission(context),
+        hasBatteryUnrestricted = isIgnoringBatteryOptimizations(context)
     )
+
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        return pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
 
     fun hasOverlayPermission(context: Context): Boolean {
         return Settings.canDrawOverlays(context)

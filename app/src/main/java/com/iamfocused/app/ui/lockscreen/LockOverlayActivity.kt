@@ -1,9 +1,11 @@
 package com.iamfocused.app.ui.lockscreen
 
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
@@ -217,11 +219,15 @@ class LockOverlayActivity : ComponentActivity() {
                     onDialogStateChanged = { open -> isInternalDialogOpen = open },
                     onTick = { syncCallBarsIfNeeded(force = false) },
                     onLaunchStudyApp = { pkg ->
-                        packageManager.getLaunchIntentForPackage(pkg)?.let { launchIntent ->
+                        val launchIntent = resolveStudyAppLaunchIntent(pkg)
+                        if (launchIntent != null) {
                             allowExternalSwitchUntilElapsedMs = SystemClock.elapsedRealtime() + EXTERNAL_SWITCH_GRACE_MS
                             cancelPendingFocusHandlers()
                             FocusLockService.grantAllowedAppLaunchGrace(this, pkg)
-                            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            launchIntent.addFlags(
+                                Intent.FLAG_ACTIVITY_NEW_TASK or
+                                    Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                            )
                             runCatching { startActivity(launchIntent) }
                         }
                     },
@@ -314,6 +320,24 @@ class LockOverlayActivity : ComponentActivity() {
         cancelPendingFocusHandlers()
         if (!isExternalSwitchAllowed()) {
             reassertIfLeavingInteractively(showWindowShield = true)
+        }
+    }
+
+    private fun resolveStudyAppLaunchIntent(pkg: String): Intent? {
+        packageManager.getLaunchIntentForPackage(pkg)?.let { return it }
+        val mainIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            setPackage(pkg)
+        }
+        val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.queryIntentActivities(mainIntent, PackageManager.ResolveInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.queryIntentActivities(mainIntent, 0)
+        }.firstOrNull()?.activityInfo ?: return null
+        return Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            component = ComponentName(resolved.packageName, resolved.name)
         }
     }
 

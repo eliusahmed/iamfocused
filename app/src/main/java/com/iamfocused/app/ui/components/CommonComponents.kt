@@ -179,6 +179,18 @@ fun PermissionSetupSheet(
                 )
             }
 
+            PermissionRow(
+                title = bi(isBangla, "Unrestricted Battery (MIUI / Realme / OEM)", "ব্যাটারি আনরেস্ট্রিক্টেড (MIUI / Realme)"),
+                subtitle = bi(
+                    isBangla,
+                    "Prevents Xiaomi/Realme/Vivo from killing long 3–4h focus locks. Also enable Autostart in App Info.",
+                    "দীর্ঘ ফোকাস লক যাতে বন্ধ না হয় সেজন্য ব্যাটারি 'No restrictions' ও 'Autostart' চালু রাখুন।"
+                ),
+                granted = status.hasBatteryUnrestricted,
+                isBangla = isBangla,
+                onGrant = { PermissionHelper.openAppDetailsSettings(context) }
+            )
+
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                 shape = RoundedCornerShape(14.dp)
