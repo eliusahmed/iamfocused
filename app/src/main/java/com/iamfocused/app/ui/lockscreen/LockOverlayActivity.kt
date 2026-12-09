@@ -1,5 +1,6 @@
 package com.iamfocused.app.ui.lockscreen
 
+import androidx.core.content.ContextCompat
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -112,6 +113,8 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.random.Random
 
+
+
 class LockOverlayActivity : ComponentActivity() {
 
     private val soundPlayer = AmbientSoundPlayer()
@@ -157,9 +160,12 @@ class LockOverlayActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setShowWhenLocked(true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
             setTurnScreenOn(false)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
         }
         applyImmersiveLockBars()
 
@@ -183,11 +189,12 @@ class LockOverlayActivity : ComponentActivity() {
         isLockSessionActive = initialDpLock.isLocked && initialDpLock.endAtMs > System.currentTimeMillis()
         isLockdownSession = initialDpLock.strictness == StrictnessLevel.LOCKDOWN
 
-        registerReceiver(
-            lockEndedReceiver,
-            IntentFilter(FocusLockService.ACTION_LOCK_ENDED),
-            RECEIVER_NOT_EXPORTED
-        )
+ContextCompat.registerReceiver(
+    this,
+    lockEndedReceiver,
+    IntentFilter(FocusLockService.ACTION_LOCK_ENDED),
+    ContextCompat.RECEIVER_NOT_EXPORTED
+)
 
         val repo = (application as FocusedApp).container.repository
 

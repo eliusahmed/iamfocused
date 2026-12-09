@@ -12,12 +12,22 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.RingtoneManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.provider.Settings
 import android.telecom.TelecomManager
 import androidx.core.app.NotificationCompat
 import com.iamfocused.app.FocusedApp
@@ -86,6 +96,18 @@ class FocusLockService : Service() {
     private var lastEscapePkg: String? = null
 
     @Volatile
+    private var lastConfirmedUserPackage: String? = null
+
+    @Volatile
+    private var lastKnownResumedInfo: ForegroundAppInfo? = null
+
+    @Volatile
+    private var nonWhitelistedEscapeTicks: Int = 0
+
+    @Volatile
+    private var dynamicPickerPackages: Set<String> = emptySet()
+
+    @Volatile
     private var isStoppingNormally: Boolean = false
 
     private val isScreenInteractive = MutableStateFlow(true)
@@ -148,6 +170,7 @@ class FocusLockService : Service() {
             addAction(Intent.ACTION_USER_PRESENT)
         }
         runCatching { registerReceiver(screenWakeReceiver, filter) }
+        dynamicPickerPackages = resolveDynamicPickerPackages()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val listener = AudioManager.OnModeChangedListener { mode ->
@@ -233,6 +256,7 @@ class FocusLockService : Service() {
                 val whitelist = DeviceLockStateStore.readWhitelist(this)
                 if (activeStrictness != StrictnessLevel.LOCKDOWN && pkg != null && whitelist.contains(pkg)) {
                     val until = SystemClock.elapsedRealtime() + ALLOWED_APP_LAUNCH_GRACE_MS
+                    lastConfirmedUserPackage = pkg
                     pendingAllowedLaunchPkg = pkg
                     syncLaunchGracePkg = pkg
                     allowedAppLaunchGraceUntilElapsedMs = until
@@ -410,9 +434,20 @@ class FocusLockService : Service() {
                             val fgInfo = queryForegroundInfo()
                             val fgPkg = fgInfo?.pkg
                             val fgClass = fgInfo?.className
+                            val whitelist = DeviceLockStateStore.readWhitelist(this@FocusLockService)
+                            val prevUserPkg = lastConfirmedUserPackage
+                            val wasInWhitelistedApp = prevUserPkg != null && isWhitelistAllowedPackage(prevUserPkg, whitelist)
+                            val isTransientOrEmpty = fgPkg.isNullOrBlank() ||
+                                fgPkg == "android" ||
+                                fgPkg == getDefaultImePackage() ||
+                                TRANSIENT_SYSTEM_PACKAGES.contains(fgPkg) ||
+                                dynamicPickerPackages.contains(fgPkg)
+
                             val needReassert = when {
                                 fgPkg == packageName -> {
                                     lastConfirmedAllowedExternalPkg = null
+                                    lastConfirmedUserPackage = null
+                                    nonWhitelistedEscapeTicks = 0
                                     pendingAllowedLaunchPkg = null
                                     syncLaunchGracePkg = null
                                     allowedAppLaunchGraceUntilElapsedMs = 0L
@@ -421,11 +456,17 @@ class FocusLockService : Service() {
                                     lastEscapePkg = null
                                     false
                                 }
+                                isTransientOrEmpty && wasInWhitelistedApp -> {
+                                    nonWhitelistedEscapeTicks = 0
+                                    false
+                                }
                                 fgPkg == SYSTEMUI_PACKAGE && LockOverlayActivity.isActivityStarted -> {
                                     false
                                 }
                                 fgPkg != null && isAllowedPackage(fgPkg, fgClass) -> {
                                     lastConfirmedAllowedExternalPkg = fgPkg
+                                    lastConfirmedUserPackage = fgPkg
+                                    nonWhitelistedEscapeTicks = 0
                                     pendingAllowedLaunchPkg = null
                                     syncLaunchGracePkg = null
                                     allowedAppLaunchGraceUntilElapsedMs = 0L
@@ -435,17 +476,27 @@ class FocusLockService : Service() {
                                     false
                                 }
                                 fgPkg != null && isAppLockOrBiometricPrompt(fgPkg, fgClass) -> {
+                                    nonWhitelistedEscapeTicks = 0
                                     escapeReassertAttempts = 0
                                     lastEscapePkg = null
                                     false
                                 }
                                 fgPkg != null -> {
-                                    lastConfirmedAllowedExternalPkg = null
-                                    pendingAllowedLaunchPkg = null
-                                    syncLaunchGracePkg = null
-                                    allowedAppLaunchGraceUntilElapsedMs = 0L
-                                    syncLaunchGraceUntilElapsedMs = 0L
-                                    true
+                                    if (!isTransientOrEmpty) {
+                                        lastConfirmedUserPackage = fgPkg
+                                    }
+                                    if (wasInWhitelistedApp && nonWhitelistedEscapeTicks < 1) {
+                                        nonWhitelistedEscapeTicks++
+                                        false
+                                    } else {
+                                        nonWhitelistedEscapeTicks = 0
+                                        lastConfirmedAllowedExternalPkg = null
+                                        pendingAllowedLaunchPkg = null
+                                        syncLaunchGracePkg = null
+                                        allowedAppLaunchGraceUntilElapsedMs = 0L
+                                        syncLaunchGraceUntilElapsedMs = 0L
+                                        true
+                                    }
                                 }
                                 // Only reassert on empty 20s UsageEvents when Activity is actually stopped (not during shade pull)
                                 !LockOverlayActivity.isActivityStarted &&
@@ -505,6 +556,9 @@ class FocusLockService : Service() {
         serviceScope.launch {
             val previous = repo.finishLockSession(completedNaturally)
             restoreDnd(previous.previousDndFilter)
+            if (completedNaturally) {
+                triggerNaturalCompletionAlert(previous.subjectNameEn)
+            }
             FocusWidgetProvider.requestUpdate(this@FocusLockService)
             if (shouldReturnToApp) {
                 val mainIntent = Intent(this@FocusLockService, MainActivity::class.java).apply {
@@ -531,12 +585,21 @@ class FocusLockService : Service() {
             val restartIntent = Intent(applicationContext, FocusLockService::class.java).apply {
                 action = ACTION_RESUME_LOCK
             }
-            val pending = PendingIntent.getForegroundService(
-                applicationContext,
-                4799,
-                restartIntent,
-                PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
-            )
+            val pending = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                PendingIntent.getForegroundService(
+                    applicationContext,
+                    4799,
+                    restartIntent,
+                    PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+                )
+            } else {
+                PendingIntent.getService(
+                    applicationContext,
+                    4799,
+                    restartIntent,
+                    PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+                )
+            }
             val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
             am.set(
                 AlarmManager.ELAPSED_REALTIME_WAKEUP,
@@ -652,13 +715,40 @@ class FocusLockService : Service() {
             return ForegroundAppInfo(EXITED_ALLOWED_APP_SENTINEL, null)
         }
 
-        return latestResumedPkg?.let { ForegroundAppInfo(it, latestResumedClass) }
+        if (latestResumedPkg != null) {
+            val info = ForegroundAppInfo(latestResumedPkg, latestResumedClass)
+            lastKnownResumedInfo = info
+            return info
+        }
+        return lastKnownResumedInfo
     }
 
-    private fun isWhitelistAllowedPackage(pkg: String, whitelist: Set<String>): Boolean {
+    private fun getDefaultImePackage(): String? {
+        val imeId = runCatching {
+            Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+        }.getOrNull() ?: return null
+        return imeId.substringBefore('/').takeIf { it.isNotBlank() }
+    }
+
+    private fun isWhitelistAllowedPackage(
+        pkg: String,
+        whitelist: Set<String>,
+        className: String? = null
+    ): Boolean {
         if (whitelist.contains(pkg)) return true
         // ColorOS / Realme / MIUI often route Contacts launcher alias into a sibling contacts package
-        return CONTACTS_PACKAGES.contains(pkg) && whitelist.any { CONTACTS_PACKAGES.contains(it) }
+        if (CONTACTS_PACKAGES.contains(pkg) && whitelist.any { CONTACTS_PACKAGES.contains(it) }) {
+            return true
+        }
+        // Gemini (com.google.android.apps.bard) often runs inside Google Quick Search Box
+        if (pkg == GEMINI_HOST_PACKAGE && whitelist.contains(GEMINI_BARD_PACKAGE)) {
+            val clsLower = className?.lowercase(Locale.US)
+            return clsLower.isNullOrBlank() ||
+                clsLower.contains("robin") ||
+                clsLower.contains("gemini") ||
+                clsLower.contains("assistant")
+        }
+        return false
     }
 
     /**
@@ -713,7 +803,7 @@ class FocusLockService : Service() {
         }
 
         val whitelist = DeviceLockStateStore.readWhitelist(this)
-        if (isWhitelistAllowedPackage(pkg, whitelist)) return true
+        if (isWhitelistAllowedPackage(pkg, whitelist, className)) return true
 
         // Dedicated InCall / Telecom packages only host active or incoming call screens
         if (INCALL_PACKAGES.contains(pkg)) {
@@ -820,6 +910,98 @@ class FocusLockService : Service() {
             .build()
     }
 
+    private fun resolveDynamicPickerPackages(): Set<String> {
+        val intents = listOf(
+            Intent("android.provider.action.PICK_IMAGES"),
+            Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "image/*" },
+            Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
+        )
+        val result = mutableSetOf<String>()
+        intents.forEach { intent ->
+            val resolved = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    packageManager.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    packageManager.queryIntentActivities(intent, 0)
+                }
+            }.getOrNull().orEmpty()
+            resolved.forEach { info ->
+                info.activityInfo?.packageName?.takeIf { it.isNotBlank() }?.let { result.add(it) }
+            }
+        }
+        return result
+    }
+
+    private fun triggerNaturalCompletionAlert(subjectLabel: String) {
+        // 1. Short ringtone alert (auto-stopped after 4s)
+        runCatching {
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            if (uri != null) {
+                val ringtone = RingtoneManager.getRingtone(applicationContext, uri)
+                if (ringtone != null) {
+                    ringtone.audioAttributes = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                    ringtone.play()
+                    Handler(Looper.getMainLooper()).postDelayed({
+                        runCatching {
+                            if (ringtone.isPlaying) ringtone.stop()
+                        }
+                    }, 4_000L)
+                }
+            }
+        }
+
+        // 2. Double-pulse vibration across API 24-36
+        runCatching {
+            val pattern = longArrayOf(0, 300, 150, 300, 150, 450)
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+                vm.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val effect = VibrationEffect.createWaveform(pattern, -1)
+                val attrs = VibrationAttributes.Builder()
+                    .setUsage(VibrationAttributes.USAGE_ALARM)
+                    .build()
+                vibrator.vibrate(effect, attrs)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(pattern, -1)
+            }
+        }
+
+        // 3. High-importance completion notification
+        runCatching {
+            val openAppIntent = PendingIntent.getActivity(
+                this,
+                4702,
+                Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notif = NotificationCompat.Builder(this, CHANNEL_SLOT_ID)
+                .setSmallIcon(R.drawable.ic_lock_notif)
+                .setContentTitle("Focus session complete!")
+                .setContentText("Completed: $subjectLabel")
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(openAppIntent)
+                .build()
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(COMPLETION_NOTIFICATION_ID, notif)
+        }
+    }
+
     override fun onDestroy() {
         isRunning = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -862,6 +1044,9 @@ class FocusLockService : Service() {
         const val CHANNEL_LOCK_ID = "focus_lock_channel"
         const val CHANNEL_SLOT_ID = "slot_alert_channel"
         private const val NOTIFICATION_ID = 4701
+        private const val COMPLETION_NOTIFICATION_ID = 4702
+        private const val GEMINI_BARD_PACKAGE = "com.google.android.apps.bard"
+        private const val GEMINI_HOST_PACKAGE = "com.google.android.googlequicksearchbox"
 
         const val ACTION_START_LOCK = "com.iamfocused.app.ACTION_START_LOCK"
         const val ACTION_RESUME_LOCK = "com.iamfocused.app.ACTION_RESUME_LOCK"
@@ -944,6 +1129,21 @@ class FocusLockService : Service() {
             val className: String?
         )
 
+        private val TRANSIENT_SYSTEM_PACKAGES = setOf(
+            "com.google.android.providers.media.module",
+            "com.android.providers.media.module",
+            "com.google.android.documentsui",
+            "com.android.documentsui",
+            "com.google.android.permissioncontroller",
+            "com.android.permissioncontroller",
+            "com.android.systemui",
+            "com.google.android.gms",
+            "com.google.android.photopicker",
+            "com.android.photopicker",
+            "com.android.providers.media",
+            "com.google.android.apps.photos"
+        )
+
         private val NEVER_ALLOW_PACKAGES = setOf(
             "com.android.settings",
             "com.android.packageinstaller",
@@ -998,6 +1198,7 @@ class FocusLockService : Service() {
         )
 
         fun createNotificationChannels(context: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val lockChannel = NotificationChannel(
                 CHANNEL_LOCK_ID,
@@ -1034,14 +1235,22 @@ class FocusLockService : Service() {
                 putExtra(EXTRA_STRICTNESS, strictness.name)
                 putExtra(EXTRA_ENABLE_DND, enableDnd)
             }
-            context.startForegroundService(intent)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
         }
 
         fun resumeLock(context: Context) {
             val intent = Intent(context, FocusLockService::class.java).apply {
                 action = ACTION_RESUME_LOCK
             }
-            context.startForegroundService(intent)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
         }
 
         fun stopEarly(context: Context, returnToApp: Boolean = true) {
