@@ -31,11 +31,16 @@ class FocusRepository(
     val activeLockFlow: Flow<ActiveLockState> = prefs.activeLockFlow
     val userSettingsFlow: Flow<UserSettings> = prefs.userSettingsFlow
     val subjectsFlow: Flow<List<SubjectEntity>> = subjectDao.observeActiveSubjects()
+    val allSubjectsFlow: Flow<List<SubjectEntity>> = subjectDao.observeAllSubjects()
     val slotsFlow: Flow<List<TimeSlotEntity>> = slotDao.observeAllSlots()
 
     suspend fun ensureSeeded() {
-        if (subjectDao.countAll() == 0) {
+        val count = subjectDao.countAll()
+        if (count == 0 && !prefs.hasSeededDefaultSubjects()) {
             subjectDao.insertAll(FocusedDatabase.DEFAULT_BCS_SUBJECTS)
+            prefs.markDefaultSubjectsSeeded()
+        } else if (count > 0 && !prefs.hasSeededDefaultSubjects()) {
+            prefs.markDefaultSubjectsSeeded()
         }
         if (slotDao.countAll() == 0) {
             slotDao.insertAll(FocusedDatabase.DEFAULT_STARTER_SLOTS)
@@ -43,16 +48,39 @@ class FocusRepository(
     }
 
     suspend fun addCustomSubject(nameEn: String, nameBn: String, colorHex: Long): Long {
-        val count = subjectDao.countAll()
+        val maxSort = subjectDao.getAllOnce().maxOfOrNull { it.sortOrder } ?: 0
         return subjectDao.insert(
             SubjectEntity(
                 nameEn = nameEn.trim(),
                 nameBn = nameBn.ifBlank { nameEn }.trim(),
                 colorHex = colorHex,
                 isDefaultBcs = false,
-                sortOrder = count + 1
+                sortOrder = maxOf(0, maxSort) + 1
             )
         )
+    }
+
+    suspend fun updateSubject(subject: SubjectEntity, newName: String, newColorHex: Long) {
+        val trimmed = newName.trim()
+        if (trimmed.isBlank()) return
+        subjectDao.update(
+            subject.copy(
+                nameEn = trimmed,
+                nameBn = trimmed,
+                colorHex = newColorHex,
+                isDefaultBcs = false
+            )
+        )
+    }
+
+    suspend fun archiveSubject(subjectId: Long): Boolean {
+        val active = subjectDao.getAllOnce().filter { it.sortOrder >= 0 && !it.isArchived }
+        if (active.size <= 1) return false
+        val target = active.firstOrNull { it.id == subjectId } ?: return false
+        val fallback = active.first { it.id != subjectId }
+        slotDao.reassignSubject(oldSubjectId = subjectId, fallbackSubjectId = fallback.id)
+        subjectDao.update(target.copy(sortOrder = -1, isArchived = true))
+        return true
     }
 
     suspend fun upsertTimeSlot(slot: TimeSlotEntity): Long {
@@ -162,7 +190,7 @@ class FocusRepository(
         val fromHeatmapDay = today - daysBack
         return combine(
             sessionDao.observeSessionsSince(0L),
-            subjectsFlow,
+            allSubjectsFlow,
             activeLockFlow
         ) { sessions, subjects, active ->
             val finished = sessions.filter { !active.isLocked || it.id != active.sessionId }

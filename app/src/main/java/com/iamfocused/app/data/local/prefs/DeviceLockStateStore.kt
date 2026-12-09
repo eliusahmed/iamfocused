@@ -6,6 +6,11 @@ import android.os.Build
 import com.iamfocused.app.domain.model.ActiveLockState
 import com.iamfocused.app.domain.model.StrictnessLevel
 
+data class StudyNoteItem(
+    val text: String,
+    val isDone: Boolean
+)
+
 /**
  * Mirrors ActiveLockState into Device-Protected Storage so Direct Boot,
  * BootCompletedReceiver, and kill-recovery watchdogs can read lock state
@@ -29,6 +34,7 @@ object DeviceLockStateStore {
     private const val KEY_PREV_DND_MSGS = "prev_dnd_msgs"
     private const val KEY_PREV_DND_EFFECTS = "prev_dnd_effects"
     private const val KEY_WHITELIST = "whitelisted_packages"
+    private const val KEY_STUDY_NOTES = "study_notes_checklist"
 
     private fun prefs(context: Context) =
         context.applicationContext
@@ -81,6 +87,60 @@ object DeviceLockStateStore {
 
     fun readWhitelist(context: Context): Set<String> {
         return prefs(context).getStringSet(KEY_WHITELIST, emptySet())?.toSet() ?: emptySet()
+    }
+
+    fun getNotes(context: Context): List<StudyNoteItem> {
+        val raw = prefs(context).getString(KEY_STUDY_NOTES, "") ?: ""
+        if (raw.isBlank()) return emptyList()
+        return raw.lineSequence()
+            .filter { it.isNotBlank() }
+            .mapNotNull { line ->
+                when {
+                    line.startsWith("[x] ") -> StudyNoteItem(line.removePrefix("[x] "), isDone = true)
+                    line.startsWith("[ ] ") -> StudyNoteItem(line.removePrefix("[ ] "), isDone = false)
+                    else -> StudyNoteItem(line.trim(), isDone = false)
+                }.takeIf { it.text.isNotBlank() }
+            }
+            .toList()
+    }
+
+    private fun saveNotes(context: Context, notes: List<StudyNoteItem>) {
+        val serialized = notes.joinToString("\n") { item ->
+            val prefix = if (item.isDone) "[x] " else "[ ] "
+            prefix + item.text.replace('\n', ' ').trim()
+        }
+        prefs(context).edit().putString(KEY_STUDY_NOTES, serialized).commit()
+    }
+
+    fun addNote(context: Context, text: String): List<StudyNoteItem> {
+        val clean = text.replace('\n', ' ').trim()
+        if (clean.isBlank()) return getNotes(context)
+        val updated = listOf(StudyNoteItem(clean, isDone = false)) + getNotes(context)
+        saveNotes(context, updated)
+        return updated
+    }
+
+    fun toggleNote(context: Context, index: Int): List<StudyNoteItem> {
+        val current = getNotes(context).toMutableList()
+        if (index !in current.indices) return current
+        val item = current[index]
+        current[index] = item.copy(isDone = !item.isDone)
+        saveNotes(context, current)
+        return current
+    }
+
+    fun deleteNote(context: Context, index: Int): List<StudyNoteItem> {
+        val current = getNotes(context).toMutableList()
+        if (index !in current.indices) return current
+        current.removeAt(index)
+        saveNotes(context, current)
+        return current
+    }
+
+    fun clearCompletedNotes(context: Context): List<StudyNoteItem> {
+        val remaining = getNotes(context).filterNot { it.isDone }
+        saveNotes(context, remaining)
+        return remaining
     }
 
     fun savePreviousDndPolicy(context: Context, policy: NotificationManager.Policy) {

@@ -45,6 +45,7 @@ class FocusPreferences(private val context: Context) {
         val AUTO_DND_QUICK = booleanPreferencesKey("auto_dnd_quick")
         val ONBOARDING_SEEN = booleanPreferencesKey("onboarding_seen")
         val WHITELISTED_PACKAGES = stringSetPreferencesKey("whitelisted_packages")
+        val HAS_SEEDED_DEFAULT_SUBJECTS = booleanPreferencesKey("has_seeded_default_subjects")
     }
 
     val activeLockFlow: Flow<ActiveLockState> = context.focusDataStore.data.map { prefs ->
@@ -131,6 +132,15 @@ class FocusPreferences(private val context: Context) {
             prefs[Keys.WHITELISTED_PACKAGES] = updated.whitelistedPackages
         }
         DeviceLockStateStore.saveWhitelist(context, updated.whitelistedPackages)
+    }
+
+    suspend fun hasSeededDefaultSubjects(): Boolean =
+        context.focusDataStore.data.first()[Keys.HAS_SEEDED_DEFAULT_SUBJECTS] ?: false
+
+    suspend fun markDefaultSubjectsSeeded() {
+        context.focusDataStore.edit { prefs ->
+            prefs[Keys.HAS_SEEDED_DEFAULT_SUBJECTS] = true
+        }
     }
 }
 

@@ -73,6 +73,8 @@ import com.iamfocused.app.domain.model.StrictnessLevel
 import com.iamfocused.app.domain.model.ThemeMode
 import com.iamfocused.app.domain.model.UserSettings
 import com.iamfocused.app.ui.components.GlassCard
+import com.iamfocused.app.ui.components.appFilterChipBorder
+import com.iamfocused.app.ui.components.appFilterChipColors
 import com.iamfocused.app.ui.components.bi
 import com.iamfocused.app.ui.components.formatDurationMinutes
 import com.iamfocused.app.util.PermissionStatus
@@ -257,9 +259,12 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         StrictnessLevel.entries.forEach { level ->
+                            val isSel = settings.defaultStrictness == level
                             FilterChip(
-                                selected = settings.defaultStrictness == level,
+                                selected = isSel,
                                 onClick = { onSetDefaultStrictness(level) },
+                                colors = appFilterChipColors(),
+                                border = appFilterChipBorder(selected = isSel),
                                 modifier = Modifier.weight(1f),
                                 label = {
                                     Text(
@@ -336,12 +341,19 @@ fun SettingsScreen(
                         text = bi(isBangla, "App Language", "অ্যাপের ভাষা"),
                         style = MaterialTheme.typography.titleMedium
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         AppLanguage.entries.forEach { lang ->
+                            val isSel = settings.language == lang
                             FilterChip(
-                                selected = settings.language == lang,
+                                selected = isSel,
                                 onClick = { onSetLanguage(lang) },
-                                label = { Text(lang.displayName) }
+                                colors = appFilterChipColors(),
+                                border = appFilterChipBorder(selected = isSel),
+                                modifier = Modifier.weight(1f),
+                                label = { Text(lang.displayName, maxLines = 1) }
                             )
                         }
                     }
@@ -352,12 +364,24 @@ fun SettingsScreen(
                         text = bi(isBangla, "Theme Mode", "থিম মোড"),
                         style = MaterialTheme.typography.titleMedium
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         ThemeMode.entries.forEach { mode ->
+                            val isSel = settings.themeMode == mode
                             FilterChip(
-                                selected = settings.themeMode == mode,
+                                selected = isSel,
                                 onClick = { onSetTheme(mode) },
-                                label = { Text(mode.name.lowercase().replaceFirstChar { it.uppercase() }) }
+                                colors = appFilterChipColors(),
+                                border = appFilterChipBorder(selected = isSel),
+                                modifier = Modifier.weight(1f),
+                                label = {
+                                    Text(
+                                        text = mode.name.lowercase().replaceFirstChar { it.uppercase() },
+                                        maxLines = 1
+                                    )
+                                }
                             )
                         }
                     }
@@ -430,7 +454,7 @@ fun SettingsScreen(
 
                     SettingsActionRow(
                         icon = Icons.AutoMirrored.Rounded.HelpOutline,
-                        title = bi(isBangla, "FAQ & Permission Guide", "প্রশ্নোত্তর ও অনুমতি গাইড"),
+                        title = bi(isBangla, "FAQ & Troubleshooting", "প্রশ্নোত্তর ও সমস্যা সমাধান"),
                         subtitle = bi(
                             isBangla,
                             "How to enable permissions, Restricted Settings fix & FAQ",

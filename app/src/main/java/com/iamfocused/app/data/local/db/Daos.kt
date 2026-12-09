@@ -28,8 +28,11 @@ class FocusTypeConverters {
 
 @Dao
 interface SubjectDao {
-    @Query("SELECT * FROM subjects WHERE isArchived = 0 ORDER BY sortOrder ASC, id ASC")
+    @Query("SELECT * FROM subjects WHERE sortOrder >= 0 AND isArchived = 0 ORDER BY sortOrder ASC, id ASC")
     fun observeActiveSubjects(): Flow<List<SubjectEntity>>
+
+    @Query("SELECT * FROM subjects ORDER BY sortOrder ASC, id ASC")
+    fun observeAllSubjects(): Flow<List<SubjectEntity>>
 
     @Query("SELECT * FROM subjects ORDER BY sortOrder ASC, id ASC")
     suspend fun getAllOnce(): List<SubjectEntity>
@@ -45,6 +48,9 @@ interface SubjectDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(subject: SubjectEntity): Long
+
+    @Update
+    suspend fun update(subject: SubjectEntity)
 }
 
 @Dao
@@ -75,6 +81,9 @@ interface TimeSlotDao {
 
     @Query("DELETE FROM time_slots WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("UPDATE time_slots SET subjectId = :fallbackSubjectId WHERE subjectId = :oldSubjectId")
+    suspend fun reassignSubject(oldSubjectId: Long, fallbackSubjectId: Long)
 }
 
 @Dao

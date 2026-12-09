@@ -1,10 +1,14 @@
 package com.iamfocused.app.ui.focus
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +35,8 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.LocalFireDepartment
@@ -39,12 +45,15 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -74,6 +83,8 @@ import com.iamfocused.app.domain.model.StrictnessLevel
 import com.iamfocused.app.domain.model.UserSettings
 import com.iamfocused.app.ui.components.GlassCard
 import com.iamfocused.app.ui.components.GradientGlassButton
+import com.iamfocused.app.ui.components.appFilterChipBorder
+import com.iamfocused.app.ui.components.appFilterChipColors
 import com.iamfocused.app.ui.components.bi
 import com.iamfocused.app.ui.components.formatDurationMinutes
 import com.iamfocused.app.ui.components.formatDurationSeconds
@@ -82,9 +93,22 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val SLIDER_STOPS_SECONDS = listOf(
-    6L, 15L, 30L, 60L, 120L, 300L, 600L, 900L, 1200L, 1500L,
+    60L, 120L, 300L, 600L, 900L, 1200L, 1500L,
     1800L, 2700L, 3600L, 5400L, 7200L, 9000L, 10800L, 14400L,
     18000L, 21600L, 28800L, 36000L, 43200L
+)
+
+private val SUBJECT_COLOR_SWATCHES = listOf(
+    0xFF2E7D32L,
+    0xFF1565C0L,
+    0xFF00695CL,
+    0xFF4527A0L,
+    0xFF558B2FL,
+    0xFF0277BDL,
+    0xFFD84315L,
+    0xFF6A1B9AL,
+    0xFFAD1457L,
+    0xFF5D4037L
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -99,6 +123,8 @@ fun FocusScreen(
     onOpenPermissions: () -> Unit,
     onOpenWhitelist: () -> Unit,
     onAddSubject: (String, String, Long) -> Unit,
+    onUpdateSubject: (SubjectEntity, String, Long) -> Unit,
+    onDeleteSubject: (Long) -> Unit,
     onStartLock: (subjectId: Long, durationSeconds: Long, strictness: StrictnessLevel) -> Unit
 ) {
     val isBangla = settings.language == AppLanguage.BANGLA
@@ -115,6 +141,8 @@ fun FocusScreen(
     }
     var subjectsExpanded by remember { mutableStateOf(false) }
     var showAddSubjectDialog by remember { mutableStateOf(false) }
+    var editingSubject by remember { mutableStateOf<SubjectEntity?>(null) }
+    var showManageSubjectsDialog by remember { mutableStateOf(false) }
 
     fun syncInputsFromSeconds(totalSec: Long) {
         val safe = totalSec.coerceAtLeast(6L)
@@ -327,6 +355,7 @@ fun FocusScreen(
                                 selected = subject.id == selectedSubjectId,
                                 isBangla = isBangla,
                                 onClick = { selectedSubjectId = subject.id },
+                                onLongClick = { editingSubject = subject },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -351,12 +380,32 @@ fun FocusScreen(
                                         selected = subject.id == selectedSubjectId,
                                         isBangla = isBangla,
                                         onClick = { selectedSubjectId = subject.id },
+                                        onLongClick = { editingSubject = subject },
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
                                 if (rowSubjects.size == 1) {
                                     Spacer(Modifier.weight(1f))
                                 }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(
+                                onClick = { showManageSubjectsDialog = true },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = bi(isBangla, "Manage Subjects", "বিষয় সম্পাদনা"),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
                             }
                         }
                     }
@@ -447,17 +496,32 @@ fun FocusScreen(
                     }
                 }
 
-                // Wrapped preset pills (no horizontal scrolling needed)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    presets.forEach { (sec, label) ->
-                        FilterChip(
-                            selected = durationSeconds == sec,
-                            onClick = { syncInputsFromSeconds(sec) },
-                            label = { Text(label) }
-                        )
+                // Symmetric 4x2 preset grid
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    presets.chunked(4).forEach { rowPresets ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowPresets.forEach { (sec, label) ->
+                                val isSel = durationSeconds == sec
+                                FilterChip(
+                                    selected = isSel,
+                                    onClick = { syncInputsFromSeconds(sec) },
+                                    colors = appFilterChipColors(),
+                                    border = appFilterChipBorder(selected = isSel),
+                                    modifier = Modifier.weight(1f),
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -474,7 +538,7 @@ fun FocusScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("0.1m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("1m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("15m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("1h", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("4h", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -512,6 +576,8 @@ fun FocusScreen(
                     FilterChip(
                         selected = isCustomDuration,
                         onClick = { isCustomDuration = !isCustomDuration },
+                        colors = appFilterChipColors(),
+                        border = appFilterChipBorder(selected = isCustomDuration),
                         leadingIcon = {
                             Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                         },
@@ -607,10 +673,13 @@ fun FocusScreen(
             ) {
                 StrictnessLevel.entries.forEach { level ->
                     val enabled = level != StrictnessLevel.LOCKDOWN || lockdownAllowed
+                    val isSel = strictness == level
                     FilterChip(
-                        selected = strictness == level,
+                        selected = isSel,
                         enabled = enabled,
                         onClick = { strictness = level },
+                        colors = appFilterChipColors(),
+                        border = appFilterChipBorder(selected = isSel, enabled = enabled),
                         modifier = Modifier.weight(1f),
                         label = {
                             Text(
@@ -825,23 +894,212 @@ fun FocusScreen(
             }
         )
     }
+
+    editingSubject?.let { target ->
+        var editName by remember(target.id) {
+            mutableStateOf(if (isBangla) target.nameBn else target.nameEn)
+        }
+        var editColorHex by remember(target.id) { mutableLongStateOf(target.colorHex) }
+        var confirmDelete by remember(target.id) { mutableStateOf(false) }
+        val canDelete = subjects.size > 1
+
+        if (confirmDelete) {
+            AlertDialog(
+                onDismissRequest = { confirmDelete = false },
+                title = { Text(bi(isBangla, "Delete Subject?", "বিষয়টি মুছবেন?")) },
+                text = {
+                    Text(
+                        bi(
+                            isBangla,
+                            "Past study stats for \"${editName.trim()}\" will remain preserved, and any scheduled slots using it will move to another active subject.",
+                            "\"${editName.trim()}\" এর আগের পড়ার পরিসংখ্যান সংরক্ষিত থাকবে এবং রুটিন স্লট অন্য বিষয়ে স্থানান্তর হবে।"
+                        )
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = Color.White
+                        ),
+                        onClick = {
+                            onDeleteSubject(target.id)
+                            confirmDelete = false
+                            editingSubject = null
+                        }
+                    ) {
+                        Text(bi(isBangla, "Delete", "মুছুন"))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmDelete = false }) {
+                        Text(bi(isBangla, "Cancel", "বাতিল"))
+                    }
+                }
+            )
+        } else {
+            AlertDialog(
+                onDismissRequest = { editingSubject = null },
+                title = { Text(bi(isBangla, "Edit Subject", "বিষয় সম্পাদনা")) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedTextField(
+                            value = editName,
+                            onValueChange = { editName = it },
+                            label = { Text(bi(isBangla, "Subject Name", "বিষয়ের নাম")) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            text = bi(isBangla, "Color", "রং"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SUBJECT_COLOR_SWATCHES.forEach { hex ->
+                                val picked = editColorHex == hex
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(hex))
+                                        .border(
+                                            width = if (picked) 2.5.dp else 1.dp,
+                                            color = if (picked) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                            shape = CircleShape
+                                        )
+                                        .clickable { editColorHex = hex }
+                                )
+                            }
+                        }
+                        if (!canDelete) {
+                            Text(
+                                text = bi(
+                                    isBangla,
+                                    "At least one active subject is required.",
+                                    "কমপক্ষে একটি সক্রিয় বিষয় থাকা আবশ্যক।"
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        enabled = editName.isNotBlank(),
+                        onClick = {
+                            onUpdateSubject(target, editName, editColorHex)
+                            editingSubject = null
+                        }
+                    ) {
+                        Text(bi(isBangla, "Save", "সেভ"))
+                    }
+                },
+                dismissButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(
+                            enabled = canDelete,
+                            onClick = { confirmDelete = true }
+                        ) {
+                            Text(
+                                text = bi(isBangla, "Delete", "মুছুন"),
+                                color = if (canDelete) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(onClick = { editingSubject = null }) {
+                            Text(bi(isBangla, "Cancel", "বাতিল"))
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    if (showManageSubjectsDialog) {
+        AlertDialog(
+            onDismissRequest = { showManageSubjectsDialog = false },
+            title = { Text(bi(isBangla, "Manage Subjects", "বিষয় পরিচালনা")) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    subjects.forEach { sub ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                .clickable {
+                                    showManageSubjectsDialog = false
+                                    editingSubject = sub
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(sub.colorHex))
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (isBangla) sub.nameBn else sub.nameEn,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = {
+                                    showManageSubjectsDialog = false
+                                    editingSubject = sub
+                                },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showManageSubjectsDialog = false }) {
+                    Text(bi(isBangla, "Close", "বন্ধ করুন"))
+                }
+            }
+        )
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SubjectGridTile(
     subject: SubjectEntity,
     selected: Boolean,
     isBangla: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val accent = Color(subject.colorHex)
     GlassCard(
-        onClick = onClick,
         shape = RoundedCornerShape(12.dp),
         accentTint = accent,
         highlighted = selected,
         modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
     ) {
         Row(
             modifier = Modifier

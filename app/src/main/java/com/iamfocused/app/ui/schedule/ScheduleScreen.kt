@@ -1,5 +1,6 @@
 package com.iamfocused.app.ui.schedule
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,13 +27,14 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -40,6 +42,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -69,12 +72,13 @@ fun ScheduleScreen(
     settings: UserSettings,
     slots: List<TimeSlotEntity>,
     subjects: List<SubjectEntity>,
+    allSubjects: List<SubjectEntity> = subjects,
     onToggleSlot: (TimeSlotEntity, Boolean) -> Unit,
     onSaveSlot: (TimeSlotEntity) -> Unit,
     onDeleteSlot: (Long) -> Unit
 ) {
     val isBangla = settings.language == AppLanguage.BANGLA
-    val subjectMap = remember(subjects) { subjects.associateBy { it.id } }
+    val subjectMap = remember(allSubjects) { allSubjects.associateBy { it.id } }
     var editingSlot by remember { mutableStateOf<TimeSlotEntity?>(null) }
 
     Scaffold(
@@ -117,8 +121,8 @@ fun ScheduleScreen(
                     Text(
                         text = bi(
                             isBangla,
-                            "Enable recurring slots to auto-lock your phone during BCS study blocks.",
-                            "বিসিএস পড়ার সময়গুলোতে অটো-লক চালু রাখতে স্লট অন করুন।"
+                            "Enable recurring slots to auto-lock your phone during your study blocks.",
+                            "আপনার পড়ার সময়গুলোতে অটো-লক চালু রাখতে স্লট অন করুন।"
                         ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -133,8 +137,7 @@ fun ScheduleScreen(
                     subject = subject,
                     isBangla = isBangla,
                     onClick = { editingSlot = slot },
-                    onToggle = { enabled -> onToggleSlot(slot, enabled) },
-                    onDelete = { onDeleteSlot(slot.id) }
+                    onToggle = { enabled -> onToggleSlot(slot, enabled) }
                 )
             }
 
@@ -151,6 +154,10 @@ fun ScheduleScreen(
                 onSaveSlot(updated)
                 editingSlot = null
             },
+            onDelete = { slotId ->
+                onDeleteSlot(slotId)
+                editingSlot = null
+            },
             onDismiss = { editingSlot = null }
         )
     }
@@ -162,8 +169,7 @@ private fun SlotCard(
     subject: SubjectEntity?,
     isBangla: Boolean,
     onClick: () -> Unit,
-    onToggle: (Boolean) -> Unit,
-    onDelete: () -> Unit
+    onToggle: (Boolean) -> Unit
 ) {
     GlassCard(
         onClick = onClick,
@@ -234,13 +240,6 @@ private fun SlotCard(
                 }
             }
 
-            IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = "Delete",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
             Switch(
                 checked = slot.isEnabled,
                 onCheckedChange = onToggle
@@ -256,6 +255,7 @@ private fun SlotEditorSheet(
     subjects: List<SubjectEntity>,
     isBangla: Boolean,
     onSave: (TimeSlotEntity) -> Unit,
+    onDelete: (Long) -> Unit,
     onDismiss: () -> Unit
 ) {
     var label by remember { mutableStateOf(initialSlot.label) }
@@ -265,6 +265,7 @@ private fun SlotEditorSheet(
     var subjectId by remember { mutableLongStateOf(initialSlot.subjectId) }
     var strictness by remember { mutableStateOf(initialSlot.strictness) }
     var autoDnd by remember { mutableStateOf(initialSlot.autoDnd) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val dayLabelsEn = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
     val dayLabelsBn = listOf("সোম", "মঙ্গল", "বুধ", "বৃহঃ", "শুক্র", "শনি", "রবি")
@@ -383,13 +384,65 @@ private fun SlotEditorSheet(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 18.dp)
+                    .padding(bottom = if (initialSlot.id == 0L) 18.dp else 0.dp)
                     .height(50.dp),
                 shape = RoundedCornerShape(14.dp)
             ) {
                 Text(bi(isBangla, "Save & Activate Slot", "সংরক্ষণ ও চালু করুন"))
             }
+
+            if (initialSlot.id != 0L) {
+                OutlinedButton(
+                    onClick = { showDeleteConfirm = true },
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 18.dp)
+                        .height(48.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(bi(isBangla, "Delete Slot", "স্লট মুছুন"))
+                }
+            }
         }
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text(bi(isBangla, "Delete Study Slot?", "পড়ার স্লট মুছবেন?")) },
+            text = {
+                Text(
+                    bi(
+                        isBangla,
+                        "This recurring schedule will be removed.",
+                        "এই রুটিন স্লটটি স্থায়ীভাবে মুছে যাবে।"
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = Color.White
+                    ),
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete(initialSlot.id)
+                    }
+                ) {
+                    Text(bi(isBangla, "Delete", "মুছুন"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text(bi(isBangla, "Cancel", "বাতিল"))
+                }
+            }
+        )
     }
 }
 

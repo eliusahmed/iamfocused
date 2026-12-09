@@ -17,11 +17,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.CenterFocusStrong
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
@@ -61,6 +64,7 @@ import com.iamfocused.app.ui.components.AppGlassBackground
 import com.iamfocused.app.ui.components.BRUTAL_QUOTES
 import com.iamfocused.app.ui.components.BrutalQuoteBanner
 import com.iamfocused.app.ui.components.ExamDatePickerDialog
+import com.iamfocused.app.ui.components.NotesBottomSheet
 import com.iamfocused.app.ui.components.PermissionSetupSheet
 import com.iamfocused.app.ui.components.PreLockCountdownDialog
 import com.iamfocused.app.ui.components.WhitelistedAppsSheet
@@ -98,6 +102,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             val subjects by viewModel.subjects.collectAsStateWithLifecycle()
+            val allSubjects by viewModel.allSubjects.collectAsStateWithLifecycle()
             val slots by viewModel.slots.collectAsStateWithLifecycle()
             val activeLock by viewModel.activeLock.collectAsStateWithLifecycle()
             val todayMinutes by viewModel.todayMinutes.collectAsStateWithLifecycle()
@@ -110,6 +115,8 @@ class MainActivity : ComponentActivity() {
             var selectedTab by remember { mutableIntStateOf(0) }
             var showPermissions by remember { mutableStateOf(false) }
             var showSettings by remember { mutableStateOf(false) }
+            var showNotesSheet by remember { mutableStateOf(false) }
+            var notesList by remember { mutableStateOf(DeviceLockStateStore.getNotes(context)) }
             var showExamDatePicker by remember { mutableStateOf(false) }
             var showWhitelistSheet by remember { mutableStateOf(false) }
             var pendingLockRequest by remember { mutableStateOf<PendingLockRequest?>(null) }
@@ -130,6 +137,7 @@ class MainActivity : ComponentActivity() {
                     if (event == Lifecycle.Event.ON_RESUME) {
                         permissionStatus = PermissionHelper.checkAll(context)
                         todayDate = LocalDate.now()
+                        notesList = DeviceLockStateStore.getNotes(context)
                         pickRandomQuote()
                     }
                 }
@@ -220,6 +228,26 @@ class MainActivity : ComponentActivity() {
                                         }
                                     },
                                     actions = {
+                                        IconButton(onClick = {
+                                            notesList = DeviceLockStateStore.getNotes(context)
+                                            showNotesSheet = true
+                                        }) {
+                                            Box {
+                                                Icon(
+                                                    Icons.Rounded.Checklist,
+                                                    contentDescription = bi(isBangla, "Notes", "নোট")
+                                                )
+                                                if (notesList.any { !it.isDone }) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .align(Alignment.TopEnd)
+                                                            .size(8.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Color(0xFF2DD4BF))
+                                                    )
+                                                }
+                                            }
+                                        }
                                         IconButton(onClick = { showSettings = true }) {
                                             Icon(Icons.Rounded.Settings, contentDescription = "Settings")
                                         }
@@ -301,6 +329,8 @@ class MainActivity : ComponentActivity() {
                                         onOpenPermissions = { showPermissions = true },
                                         onOpenWhitelist = { showWhitelistSheet = true },
                                         onAddSubject = viewModel::addCustomSubject,
+                                        onUpdateSubject = viewModel::updateSubject,
+                                        onDeleteSubject = viewModel::deleteSubject,
                                         onStartLock = { subjectId, durationSeconds, strictness ->
                                             val sub = subjects.firstOrNull { it.id == subjectId }
                                             val label = if (isBangla) {
@@ -320,6 +350,7 @@ class MainActivity : ComponentActivity() {
                                         settings = settings,
                                         slots = slots,
                                         subjects = subjects,
+                                        allSubjects = allSubjects,
                                         onToggleSlot = viewModel::toggleSlot,
                                         onSaveSlot = viewModel::saveSlot,
                                         onDeleteSlot = viewModel::deleteSlot
@@ -332,6 +363,18 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+                }
+
+                if (showNotesSheet) {
+                    NotesBottomSheet(
+                        notes = notesList,
+                        isBangla = isBangla,
+                        onAddNote = { text -> notesList = DeviceLockStateStore.addNote(context, text) },
+                        onToggleNote = { idx -> notesList = DeviceLockStateStore.toggleNote(context, idx) },
+                        onDeleteNote = { idx -> notesList = DeviceLockStateStore.deleteNote(context, idx) },
+                        onClearCompleted = { notesList = DeviceLockStateStore.clearCompletedNotes(context) },
+                        onDismiss = { showNotesSheet = false }
+                    )
                 }
 
                 if (showPermissions) {

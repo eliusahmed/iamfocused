@@ -51,8 +51,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.AlertDialog
@@ -102,6 +102,7 @@ import com.iamfocused.app.domain.model.StrictnessLevel
 import com.iamfocused.app.domain.model.ThemeMode
 import com.iamfocused.app.service.FocusLockService
 import com.iamfocused.app.ui.components.BRUTAL_QUOTES
+import com.iamfocused.app.ui.components.NotesBottomSheet
 import com.iamfocused.app.ui.components.bi
 import com.iamfocused.app.ui.theme.FocusedTheme
 import com.iamfocused.app.util.AmbientSoundPlayer
@@ -472,9 +473,11 @@ private fun LockScreenContent(
     BackHandler(enabled = true) { }
 
     val scope = rememberCoroutineScope()
+    val lockContext = LocalContext.current
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var isAmbientPlaying by remember { mutableStateOf(false) }
-    var showCalculator by remember { mutableStateOf(false) }
+    var showNotesSheet by remember { mutableStateOf(false) }
+    var notesList by remember { mutableStateOf(DeviceLockStateStore.getNotes(lockContext)) }
     var showEmergencyDialog by remember { mutableStateOf(false) }
     var showExitChallenge by remember { mutableStateOf(false) }
     var lockdownNotice by remember { mutableStateOf(false) }
@@ -482,14 +485,14 @@ private fun LockScreenContent(
     var quoteIndex by remember { mutableIntStateOf(Random.nextInt(BRUTAL_QUOTES.size)) }
 
     LaunchedEffect(
-        showCalculator,
+        showNotesSheet,
         showEmergencyDialog,
         showExitChallenge,
         lockdownNotice,
         showMistakeUndoDialog
     ) {
         onDialogStateChanged(
-            showCalculator ||
+            showNotesSheet ||
                 showEmergencyDialog ||
                 showExitChallenge ||
                 lockdownNotice ||
@@ -765,8 +768,17 @@ private fun LockScreenContent(
                             .padding(8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        val doneCount = notesList.count { it.isDone }
+                        val notesLabel = if (notesList.isEmpty()) {
+                            bi(isBangla, "Notes", "নোট")
+                        } else {
+                            bi(isBangla, "Notes ($doneCount/${notesList.size})", "নোট ($doneCount/${notesList.size})")
+                        }
                         FilledTonalButton(
-                            onClick = { showCalculator = true },
+                            onClick = {
+                                notesList = DeviceLockStateStore.getNotes(lockContext)
+                                showNotesSheet = true
+                            },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(14.dp),
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
@@ -775,10 +787,10 @@ private fun LockScreenContent(
                                 contentColor = Color(0xFFE0F2FE)
                             )
                         ) {
-                            Icon(Icons.Rounded.Calculate, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Checklist, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = bi(isBangla, "Calc", "ক্যালক"),
+                                text = notesLabel,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
@@ -866,10 +878,15 @@ private fun LockScreenContent(
         }
     }
 
-    if (showCalculator) {
-        SimpleCalculatorDialog(
+    if (showNotesSheet) {
+        NotesBottomSheet(
+            notes = notesList,
             isBangla = isBangla,
-            onDismiss = { showCalculator = false }
+            onAddNote = { text -> notesList = DeviceLockStateStore.addNote(lockContext, text) },
+            onToggleNote = { idx -> notesList = DeviceLockStateStore.toggleNote(lockContext, idx) },
+            onDeleteNote = { idx -> notesList = DeviceLockStateStore.deleteNote(lockContext, idx) },
+            onClearCompleted = { notesList = DeviceLockStateStore.clearCompletedNotes(lockContext) },
+            onDismiss = { showNotesSheet = false }
         )
     }
 
@@ -1130,104 +1147,6 @@ private fun StandardExitChallengeDialog(
             )
         }
     }
-}
-
-@Composable
-private fun SimpleCalculatorDialog(
-    isBangla: Boolean,
-    onDismiss: () -> Unit
-) {
-    var display by remember { mutableStateOf("0") }
-    var firstOperand by remember { mutableStateOf<Double?>(null) }
-    var pendingOp by remember { mutableStateOf<String?>(null) }
-    var clearOnNext by remember { mutableStateOf(false) }
-
-    fun pressDigit(d: String) {
-        display = if (display == "0" || clearOnNext) {
-            clearOnNext = false
-            d
-        } else {
-            display + d
-        }
-    }
-
-    fun applyOp(op: String) {
-        val current = display.toDoubleOrNull() ?: 0.0
-        if (firstOperand != null && pendingOp != null && !clearOnNext) {
-            val res = when (pendingOp) {
-                "+" -> firstOperand!! + current
-                "−" -> firstOperand!! - current
-                "×" -> firstOperand!! * current
-                "÷" -> if (current != 0.0) firstOperand!! / current else 0.0
-                else -> current
-            }
-            display = if (res % 1.0 == 0.0) res.toLong().toString() else String.format(Locale.US, "%.4f", res).trimEnd('0').trimEnd('.')
-            firstOperand = res
-        } else {
-            firstOperand = current
-        }
-        pendingOp = if (op == "=") null else op
-        clearOnNext = true
-    }
-
-    val rows = listOf(
-        listOf("7", "8", "9", "÷"),
-        listOf("4", "5", "6", "×"),
-        listOf("1", "2", "3", "−"),
-        listOf("C", "0", "=", "+")
-    )
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(bi(isBangla, "Study Calculator", "ক্যালকুলেটর")) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .padding(14.dp),
-                    contentAlignment = Alignment.CenterEnd
-                ) {
-                    Text(
-                        text = display,
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
-                }
-                rows.forEach { row ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        row.forEach { key ->
-                            OutlinedButton(
-                                onClick = {
-                                    when (key) {
-                                        "C" -> {
-                                            display = "0"
-                                            firstOperand = null
-                                            pendingOp = null
-                                        }
-                                        "+", "−", "×", "÷", "=" -> applyOp(key)
-                                        else -> pressDigit(key)
-                                    }
-                                },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(key, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(bi(isBangla, "Close", "বন্ধ করুন")) }
-        }
-    )
 }
 
 @Composable

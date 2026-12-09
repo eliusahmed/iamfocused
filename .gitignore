@@ -28,3 +28,8 @@ keystore.properties
 .DS_Store
 Thumbs.db
 
+
+keystore.properties
+*.jks
+*.keystore
+*.apk

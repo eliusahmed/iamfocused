@@ -24,9 +24,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SelectableChipColors
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -244,6 +246,31 @@ fun GradientGlassButton(
             content = content
         )
     }
+}
+
+@Composable
+fun appFilterChipColors(): SelectableChipColors {
+    val isDark = LocalIsDarkGlass.current
+    return FilterChipDefaults.filterChipColors(
+        containerColor = if (isDark) Color(0x14FFFFFF) else Color(0x88FFFFFF),
+        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        selectedContainerColor = if (isDark) Color(0x382DD4BF) else MaterialTheme.colorScheme.primaryContainer,
+        selectedLabelColor = if (isDark) Color.White else MaterialTheme.colorScheme.onPrimaryContainer,
+        selectedLeadingIconColor = if (isDark) Color(0xFF5EEAD4) else MaterialTheme.colorScheme.primary
+    )
+}
+
+@Composable
+fun appFilterChipBorder(selected: Boolean, enabled: Boolean = true): BorderStroke {
+    val isDark = LocalIsDarkGlass.current
+    val color = when {
+        !enabled -> MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+        selected && isDark -> Color(0xFF2DD4BF)
+        selected -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+    }
+    return BorderStroke(if (selected) 1.5.dp else 1.dp, color)
 }
 
 @Composable

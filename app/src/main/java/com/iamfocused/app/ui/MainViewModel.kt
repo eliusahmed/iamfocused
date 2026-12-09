@@ -37,6 +37,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val subjects: StateFlow<List<SubjectEntity>> = repo.subjectsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val allSubjects: StateFlow<List<SubjectEntity>> = repo.allSubjectsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val slots: StateFlow<List<TimeSlotEntity>> = repo.slotsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -100,6 +103,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (nameEn.isBlank()) return
         viewModelScope.launch {
             repo.addCustomSubject(nameEn, nameBn, colorHex)
+        }
+    }
+
+    fun updateSubject(subject: SubjectEntity, name: String, colorHex: Long) {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            repo.updateSubject(subject, name, colorHex)
+        }
+    }
+
+    fun deleteSubject(subjectId: Long) {
+        viewModelScope.launch {
+            repo.archiveSubject(subjectId)
         }
     }
 
