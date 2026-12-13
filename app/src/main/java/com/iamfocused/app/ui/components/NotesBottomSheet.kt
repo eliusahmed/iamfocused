@@ -101,7 +101,7 @@ fun NotesBottomSheet(
                         modifier = Modifier.size(22.dp)
                     )
                     Text(
-                        text = bi(isBangla, "Study Notes", "পড়ার নোট"),
+                        text = bi(isBangla, "Notes & To-Do", "নোট ও টু-ডু"),
                         style = MaterialTheme.typography.titleLarge,
                         color = Color.White,
                         fontWeight = FontWeight.Bold

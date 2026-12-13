@@ -78,7 +78,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.iamfocused.app.data.local.db.SubjectEntity
+import com.iamfocused.app.data.local.prefs.DeviceLockStateStore
 import com.iamfocused.app.domain.model.AppLanguage
+import com.iamfocused.app.domain.model.PomodoroPhase
+import com.iamfocused.app.domain.model.PomodoroState
 import com.iamfocused.app.domain.model.StrictnessLevel
 import com.iamfocused.app.domain.model.UserSettings
 import com.iamfocused.app.ui.components.GlassCard
@@ -89,6 +92,8 @@ import com.iamfocused.app.ui.components.bi
 import com.iamfocused.app.ui.components.formatDurationMinutes
 import com.iamfocused.app.ui.components.formatDurationSeconds
 import com.iamfocused.app.util.PermissionStatus
+import kotlinx.coroutines.delay
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -125,12 +130,30 @@ fun FocusScreen(
     onAddSubject: (String, String, Long) -> Unit,
     onUpdateSubject: (SubjectEntity, String, Long) -> Unit,
     onDeleteSubject: (Long) -> Unit,
+    onStartPomodoro: (subjectId: Long, workSec: Long, breakSec: Long, rounds: Int, strictness: StrictnessLevel) -> Unit,
+    onStartNextPomodoroNow: () -> Unit,
+    onStopPomodoro: () -> Unit,
     onStartLock: (subjectId: Long, durationSeconds: Long, strictness: StrictnessLevel) -> Unit
 ) {
+    val focusContext = LocalContext.current
     val isBangla = settings.language == AppLanguage.BANGLA
     var selectedSubjectId by remember(subjects) {
         mutableLongStateOf(subjects.firstOrNull()?.id ?: 1L)
     }
+    var isPomodoroMode by remember { mutableStateOf(false) }
+    var pomodoroPresetIndex by remember { mutableStateOf(0) } // 0 = 25/5, 1 = 50/10
+    var pomodoroRounds by remember { mutableStateOf(4) }
+    var pomodoroState by remember { mutableStateOf(DeviceLockStateStore.readPomodoroState(focusContext)) }
+    var breakNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    androidx.compose.runtime.LaunchedEffect(pomodoroState.isPomodoroActive, pomodoroState.phase) {
+        while (pomodoroState.isPomodoroActive && pomodoroState.phase == PomodoroPhase.BREAK) {
+            breakNowMs = System.currentTimeMillis()
+            pomodoroState = DeviceLockStateStore.readPomodoroState(focusContext)
+            delay(1000L)
+        }
+    }
+
     var durationSeconds by remember { mutableLongStateOf(3600L) }
     var isCustomDuration by remember { mutableStateOf(false) }
     var hoursInput by remember { mutableStateOf("1") }
@@ -164,14 +187,14 @@ fun FocusScreen(
     }
 
     val presets = listOf(
+        300L to formatDurationSeconds(300L, isBangla),
         900L to formatDurationSeconds(900L, isBangla),
         1500L to formatDurationSeconds(1500L, isBangla),
         2700L to formatDurationSeconds(2700L, isBangla),
         3600L to formatDurationSeconds(3600L, isBangla),
         7200L to formatDurationSeconds(7200L, isBangla),
         10800L to formatDurationSeconds(10800L, isBangla),
-        21600L to formatDurationSeconds(21600L, isBangla),
-        43200L to formatDurationSeconds(43200L, isBangla)
+        21600L to formatDurationSeconds(21600L, isBangla)
     )
     val goalProgress = (todayMinutes.toFloat() / settings.dailyGoalMinutes.coerceAtLeast(1)).coerceIn(0f, 1f)
 
@@ -182,6 +205,57 @@ fun FocusScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        if (pomodoroState.isPomodoroActive && pomodoroState.phase == PomodoroPhase.BREAK) {
+            val remSec = ((pomodoroState.breakEndEpochMs - breakNowMs) / 1000L).coerceAtLeast(0L)
+            val breakClock = String.format(Locale.US, "%02d:%02d", remSec / 60L, remSec % 60L)
+            val nextRound = (pomodoroState.currentRound + 1).coerceAtMost(pomodoroState.totalRounds)
+            GlassCard(
+                shape = RoundedCornerShape(18.dp),
+                accentTint = Color(0xFF2DD4BF),
+                highlighted = true
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = bi(
+                            isBangla,
+                            "Break: $breakClock remaining • Next: Round $nextRound/${pomodoroState.totalRounds}",
+                            "বিরতি: $breakClock বাকি • পরবর্তী: রাউন্ড $nextRound/${pomodoroState.totalRounds}"
+                        ),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                onStartNextPomodoroNow()
+                                pomodoroState = DeviceLockStateStore.readPomodoroState(focusContext)
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(bi(isBangla, "Start Next Now", "এখনই শুরু করুন"), maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onStopPomodoro()
+                                pomodoroState = PomodoroState()
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(bi(isBangla, "Stop Pomodoro", "পোমোডোরো বন্ধ"), maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+
         // Daily Progress + Streak Glass Hero Card (tap to open Stats)
         GlassCard(
             onClick = onOpenStats,
@@ -457,7 +531,9 @@ fun FocusScreen(
             }
         }
 
-        // Convenient One-Tap + Slider + Custom Duration Selector
+        // Convenient One-Tap + Slider + Custom Duration Selector (Focus Lock vs Pomodoro)
+        val pomoWorkSec = if (pomodoroPresetIndex == 0) 25 * 60L else 50 * 60L
+        val pomoBreakSec = if (pomodoroPresetIndex == 0) 5 * 60L else 10 * 60L
         val nearestSliderIdx = remember(durationSeconds) {
             SLIDER_STOPS_SECONDS.indices.minByOrNull { idx ->
                 abs(SLIDER_STOPS_SECONDS[idx] - durationSeconds)
@@ -471,6 +547,114 @@ fun FocusScreen(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = !isPomodoroMode,
+                        onClick = { isPomodoroMode = false },
+                        colors = appFilterChipColors(),
+                        border = appFilterChipBorder(selected = !isPomodoroMode),
+                        modifier = Modifier.weight(1f),
+                        label = {
+                            Text(
+                                text = bi(isBangla, "Focus Lock", "ফোকাস লক"),
+                                maxLines = 1
+                            )
+                        }
+                    )
+                    FilterChip(
+                        selected = isPomodoroMode,
+                        onClick = { isPomodoroMode = true },
+                        colors = appFilterChipColors(),
+                        border = appFilterChipBorder(selected = isPomodoroMode),
+                        modifier = Modifier.weight(1f),
+                        label = {
+                            Text(
+                                text = bi(isBangla, "Pomodoro", "পোমোডোরো"),
+                                maxLines = 1
+                            )
+                        }
+                    )
+                }
+
+                if (isPomodoroMode) {
+                    Text(
+                        text = bi(isBangla, "Pomodoro Cycle", "পোমোডোরো চক্র"),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val isClassic = pomodoroPresetIndex == 0
+                        FilterChip(
+                            selected = isClassic,
+                            onClick = { pomodoroPresetIndex = 0 },
+                            colors = appFilterChipColors(),
+                            border = appFilterChipBorder(selected = isClassic),
+                            modifier = Modifier.weight(1f),
+                            label = {
+                                Text(
+                                    text = bi(isBangla, "25m / 5m Classic", "২৫মি / ৫মি ক্লাসিক"),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                        FilterChip(
+                            selected = !isClassic,
+                            onClick = { pomodoroPresetIndex = 1 },
+                            colors = appFilterChipColors(),
+                            border = appFilterChipBorder(selected = !isClassic),
+                            modifier = Modifier.weight(1f),
+                            label = {
+                                Text(
+                                    text = bi(isBangla, "50m / 10m Deep", "৫০মি / ১০মি ডিপ"),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = bi(isBangla, "Rounds:", "রাউন্ড:"),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        listOf(2, 4, 6).forEach { rounds ->
+                            val isSel = pomodoroRounds == rounds
+                            FilterChip(
+                                selected = isSel,
+                                onClick = { pomodoroRounds = rounds },
+                                colors = appFilterChipColors(),
+                                border = appFilterChipBorder(selected = isSel),
+                                modifier = Modifier.weight(1f),
+                                label = {
+                                    Text(
+                                        text = bi(isBangla, "$rounds", "$rounds"),
+                                        maxLines = 1
+                                    )
+                                }
+                            )
+                        }
+                    }
+                    Text(
+                        text = bi(
+                            isBangla,
+                            "Auto-cycles $pomodoroRounds rounds of ${pomoWorkSec / 60}m study with ${pomoBreakSec / 60}m breaks in between.",
+                            "${pomodoroRounds} রাউন্ড (${pomoWorkSec / 60}মি পড়া + ${pomoBreakSec / 60}মি বিরতি) স্বয়ংক্রিয়ভাবে চলবে।"
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -654,11 +838,13 @@ fun FocusScreen(
                         }
                     }
                 }
+                }
             }
         }
 
         // Strictness Selector (Lockdown capped at 12h for safety)
-        val lockdownAllowed = durationSeconds <= 43_200L
+        val effectiveDurationForLockdown = if (isPomodoroMode) pomoWorkSec else durationSeconds
+        val lockdownAllowed = effectiveDurationForLockdown <= 43_200L
         if (!lockdownAllowed && strictness == StrictnessLevel.LOCKDOWN) {
             strictness = StrictnessLevel.STRICT
         }
@@ -707,7 +893,6 @@ fun FocusScreen(
 
         // Optional Whitelisted Study Apps Glass Card
         val isLockdownSelected = strictness == StrictnessLevel.LOCKDOWN
-        val focusContext = LocalContext.current
         val previewAllowedApps = remember(settings.whitelistedPackages) {
             settings.whitelistedPackages.mapNotNull { pkg ->
                 runCatching {
@@ -834,6 +1019,8 @@ fun FocusScreen(
             onClick = {
                 if (!permissionStatus.isCoreLockReady) {
                     onOpenPermissions()
+                } else if (isPomodoroMode) {
+                    onStartPomodoro(selectedSubjectId, pomoWorkSec, pomoBreakSec, pomodoroRounds, strictness)
                 } else {
                     onStartLock(selectedSubjectId, durationSeconds, strictness)
                 }
@@ -842,11 +1029,19 @@ fun FocusScreen(
             Icon(Icons.Rounded.Lock, contentDescription = null, tint = Color.White)
             Spacer(Modifier.width(10.dp))
             Text(
-                text = bi(
-                    isBangla,
-                    "Lock Phone for ${formatDurationSeconds(durationSeconds, false)}",
-                    "${formatDurationSeconds(durationSeconds, true)} এর জন্য ফোন লক করুন"
-                ),
+                text = if (isPomodoroMode) {
+                    bi(
+                        isBangla,
+                        "Start Pomodoro ($pomodoroRounds × ${pomoWorkSec / 60}m)",
+                        "পোমোডোরো শুরু ($pomodoroRounds × ${pomoWorkSec / 60}মি)"
+                    )
+                } else {
+                    bi(
+                        isBangla,
+                        "Lock Phone for ${formatDurationSeconds(durationSeconds, false)}",
+                        "${formatDurationSeconds(durationSeconds, true)} এর জন্য ফোন লক করুন"
+                    )
+                },
                 style = MaterialTheme.typography.titleMedium,
                 color = Color.White,
                 fontWeight = FontWeight.SemiBold

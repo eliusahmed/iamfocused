@@ -4,6 +4,8 @@ import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
 import com.iamfocused.app.domain.model.ActiveLockState
+import com.iamfocused.app.domain.model.PomodoroPhase
+import com.iamfocused.app.domain.model.PomodoroState
 import com.iamfocused.app.domain.model.StrictnessLevel
 
 data class StudyNoteItem(
@@ -35,6 +37,19 @@ object DeviceLockStateStore {
     private const val KEY_PREV_DND_EFFECTS = "prev_dnd_effects"
     private const val KEY_WHITELIST = "whitelisted_packages"
     private const val KEY_STUDY_NOTES = "study_notes_checklist"
+    private const val KEY_LOCK_END_SOUND = "lock_end_sound_enabled"
+    private const val KEY_LOCK_END_VIBRATION = "lock_end_vibration_enabled"
+    private const val KEY_SHOW_LOCK_TODOS = "show_lock_screen_todos"
+    private const val KEY_POMO_ACTIVE = "pomo_active"
+    private const val KEY_POMO_TOTAL_ROUNDS = "pomo_total_rounds"
+    private const val KEY_POMO_CURRENT_ROUND = "pomo_current_round"
+    private const val KEY_POMO_WORK_SEC = "pomo_work_sec"
+    private const val KEY_POMO_BREAK_SEC = "pomo_break_sec"
+    private const val KEY_POMO_PHASE = "pomo_phase"
+    private const val KEY_POMO_BREAK_END_MS = "pomo_break_end_ms"
+    private const val KEY_POMO_SUBJECT_ID = "pomo_subject_id"
+    private const val KEY_POMO_STRICTNESS = "pomo_strictness"
+    private const val KEY_POMO_AUTO_DND = "pomo_auto_dnd"
 
     private fun prefs(context: Context) =
         context.applicationContext
@@ -141,6 +156,68 @@ object DeviceLockStateStore {
         val remaining = getNotes(context).filterNot { it.isDone }
         saveNotes(context, remaining)
         return remaining
+    }
+
+    fun saveLockEndAlertPrefs(context: Context, soundEnabled: Boolean, vibrationEnabled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_LOCK_END_SOUND, soundEnabled)
+            .putBoolean(KEY_LOCK_END_VIBRATION, vibrationEnabled)
+            .commit()
+    }
+
+    fun isLockEndSoundEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_LOCK_END_SOUND, true)
+
+    fun isLockEndVibrationEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_LOCK_END_VIBRATION, true)
+
+    fun saveShowLockScreenTodos(context: Context, enabled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_SHOW_LOCK_TODOS, enabled)
+            .commit()
+    }
+
+    fun isShowLockScreenTodosEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SHOW_LOCK_TODOS, true)
+
+    fun savePomodoroState(context: Context, state: PomodoroState) {
+        prefs(context).edit()
+            .putBoolean(KEY_POMO_ACTIVE, state.isPomodoroActive)
+            .putInt(KEY_POMO_TOTAL_ROUNDS, state.totalRounds)
+            .putInt(KEY_POMO_CURRENT_ROUND, state.currentRound)
+            .putLong(KEY_POMO_WORK_SEC, state.workDurationSec)
+            .putLong(KEY_POMO_BREAK_SEC, state.breakDurationSec)
+            .putString(KEY_POMO_PHASE, state.phase.name)
+            .putLong(KEY_POMO_BREAK_END_MS, state.breakEndEpochMs)
+            .putLong(KEY_POMO_SUBJECT_ID, state.subjectId)
+            .putString(KEY_POMO_STRICTNESS, state.strictness.name)
+            .putBoolean(KEY_POMO_AUTO_DND, state.autoDnd)
+            .commit()
+    }
+
+    fun readPomodoroState(context: Context): PomodoroState {
+        val p = prefs(context)
+        val phaseName = p.getString(KEY_POMO_PHASE, PomodoroPhase.WORK.name)
+        val strictName = p.getString(KEY_POMO_STRICTNESS, StrictnessLevel.STANDARD.name)
+        return PomodoroState(
+            isPomodoroActive = p.getBoolean(KEY_POMO_ACTIVE, false),
+            totalRounds = p.getInt(KEY_POMO_TOTAL_ROUNDS, 4),
+            currentRound = p.getInt(KEY_POMO_CURRENT_ROUND, 1),
+            workDurationSec = p.getLong(KEY_POMO_WORK_SEC, 1500L),
+            breakDurationSec = p.getLong(KEY_POMO_BREAK_SEC, 300L),
+            phase = PomodoroPhase.entries.find { it.name == phaseName } ?: PomodoroPhase.WORK,
+            breakEndEpochMs = p.getLong(KEY_POMO_BREAK_END_MS, 0L),
+            subjectId = p.getLong(KEY_POMO_SUBJECT_ID, 1L),
+            strictness = StrictnessLevel.entries.find { it.name == strictName } ?: StrictnessLevel.STANDARD,
+            autoDnd = p.getBoolean(KEY_POMO_AUTO_DND, true)
+        )
+    }
+
+    fun clearPomodoroState(context: Context) {
+        prefs(context).edit()
+            .putBoolean(KEY_POMO_ACTIVE, false)
+            .putLong(KEY_POMO_BREAK_END_MS, 0L)
+            .commit()
     }
 
     fun savePreviousDndPolicy(context: Context, policy: NotificationManager.Policy) {

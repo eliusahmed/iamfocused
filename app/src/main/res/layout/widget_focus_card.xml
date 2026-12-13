@@ -7,78 +7,152 @@
     android:orientation="vertical"
     android:padding="14dp">
 
+    <!-- Top Row: Exam Name + Progress on Left, Days/Streak Pill on Right -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/widget_title"
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
             android:layout_weight="1"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="I Am Focused"
-            android:textColor="#F1F5F9"
-            android:textSize="15sp"
-            android:textStyle="bold" />
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/widget_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="I Am Focused"
+                android:textColor="#F8FAFC"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_today_progress"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Today: 0m / 8h"
+                android:textColor="#94A3B8"
+                android:textSize="12sp" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/widget_days_left"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/widget_pill_bg"
+            android:ellipsize="end"
+            android:maxLines="1"
             android:paddingHorizontal="10dp"
-            android:paddingVertical="3dp"
+            android:paddingVertical="4dp"
             android:text="120d left"
-            android:textColor="#6BD4B1"
+            android:textColor="#5EEAD4"
             android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>
 
+    <!-- Middle Row: Smart Quote Strip -->
     <TextView
-        android:id="@+id/widget_today_progress"
+        android:id="@+id/widget_quote"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="8dp"
         android:ellipsize="end"
         android:maxLines="1"
-        android:text="Today: 0m / 8h"
+        android:text="One focused hour changes your entire day."
         android:textColor="#CBD5E1"
-        android:textSize="13sp" />
+        android:textSize="12sp"
+        android:textStyle="italic" />
 
+    <!-- Bottom Row: Idle 4-Button Action Bar -->
     <LinearLayout
+        android:id="@+id/widget_idle_actions"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
         android:orientation="horizontal">
 
         <TextView
-            android:id="@+id/widget_btn_30m"
+            android:id="@+id/widget_btn_25m"
             android:layout_width="0dp"
             android:layout_height="36dp"
-            android:layout_marginEnd="8dp"
+            android:layout_marginEnd="4dp"
             android:layout_weight="1"
             android:background="@drawable/widget_btn_bg"
+            android:ellipsize="end"
             android:gravity="center"
-            android:text="Lock 30m"
-            android:textColor="#FFFFFF"
-            android:textSize="13sp"
+            android:maxLines="1"
+            android:text="25m"
+            android:textColor="#F1F5F9"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_btn_45m"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/widget_btn_bg"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="1"
+            android:text="45m"
+            android:textColor="#F1F5F9"
+            android:textSize="12sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_btn_1h"
             android:layout_width="0dp"
             android:layout_height="36dp"
+            android:layout_marginEnd="4dp"
             android:layout_weight="1"
             android:background="@drawable/widget_btn_bg"
+            android:ellipsize="end"
             android:gravity="center"
-            android:text="Lock 1h"
-            android:textColor="#FFFFFF"
-            android:textSize="13sp"
+            android:maxLines="1"
+            android:text="1h"
+            android:textColor="#F1F5F9"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_btn_pomo"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:background="@drawable/widget_btn_bg"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="1"
+            android:text="Pomo"
+            android:textColor="#5EEAD4"
+            android:textSize="12sp"
             android:textStyle="bold" />
     </LinearLayout>
-</LinearLayout>
 
+    <!-- Bottom Row: Active Lock Status Pill -->
+    <TextView
+        android:id="@+id/widget_active_bar"
+        android:layout_width="match_parent"
+        android:layout_height="36dp"
+        android:layout_marginTop="10dp"
+        android:background="@drawable/widget_active_pill_bg"
+        android:ellipsize="end"
+        android:gravity="center"
+        android:maxLines="1"
+        android:text="Focusing • Ends 06:45 PM"
+        android:textColor="#99F6E4"
+        android:textSize="13sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+</LinearLayout>

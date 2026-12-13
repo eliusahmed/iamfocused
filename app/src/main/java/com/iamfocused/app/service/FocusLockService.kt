@@ -34,6 +34,7 @@ import com.iamfocused.app.FocusedApp
 import com.iamfocused.app.MainActivity
 import com.iamfocused.app.R
 import com.iamfocused.app.data.local.prefs.DeviceLockStateStore
+import com.iamfocused.app.domain.model.PomodoroPhase
 import com.iamfocused.app.domain.model.StrictnessLevel
 import com.iamfocused.app.ui.lockscreen.LockOverlayActivity
 import com.iamfocused.app.util.PermissionHelper
@@ -446,12 +447,14 @@ class FocusLockService : Service() {
                             val needReassert = when {
                                 fgPkg == packageName -> {
                                     lastConfirmedAllowedExternalPkg = null
-                                    lastConfirmedUserPackage = null
                                     nonWhitelistedEscapeTicks = 0
-                                    pendingAllowedLaunchPkg = null
-                                    syncLaunchGracePkg = null
-                                    allowedAppLaunchGraceUntilElapsedMs = 0L
-                                    syncLaunchGraceUntilElapsedMs = 0L
+                                    if (now >= activeAppLaunchGraceUntilMs()) {
+                                        lastConfirmedUserPackage = null
+                                        pendingAllowedLaunchPkg = null
+                                        syncLaunchGracePkg = null
+                                        allowedAppLaunchGraceUntilElapsedMs = 0L
+                                        syncLaunchGraceUntilElapsedMs = 0L
+                                    }
                                     escapeReassertAttempts = 0
                                     lastEscapePkg = null
                                     false
@@ -558,6 +561,30 @@ class FocusLockService : Service() {
             restoreDnd(previous.previousDndFilter)
             if (completedNaturally) {
                 triggerNaturalCompletionAlert(previous.subjectNameEn)
+                val pomo = DeviceLockStateStore.readPomodoroState(this@FocusLockService)
+                if (pomo.isPomodoroActive && pomo.phase == PomodoroPhase.WORK) {
+                    if (pomo.currentRound < pomo.totalRounds) {
+                        val breakEnd = System.currentTimeMillis() + (pomo.breakDurationSec * 1000L)
+                        val breakState = pomo.copy(
+                            phase = PomodoroPhase.BREAK,
+                            breakEndEpochMs = breakEnd
+                        )
+                        DeviceLockStateStore.savePomodoroState(this@FocusLockService, breakState)
+                        PomodoroAlarmReceiver.scheduleBreakAlarms(this@FocusLockService, breakState)
+                        PomodoroAlarmReceiver.showOngoingBreakNotification(this@FocusLockService, breakState)
+                    } else {
+                        PomodoroAlarmReceiver.cancelBreakAlarms(this@FocusLockService)
+                        PomodoroAlarmReceiver.cancelBreakNotifications(this@FocusLockService)
+                        DeviceLockStateStore.clearPomodoroState(this@FocusLockService)
+                    }
+                }
+            } else {
+                val pomo = DeviceLockStateStore.readPomodoroState(this@FocusLockService)
+                if (pomo.isPomodoroActive) {
+                    PomodoroAlarmReceiver.cancelBreakAlarms(this@FocusLockService)
+                    PomodoroAlarmReceiver.cancelBreakNotifications(this@FocusLockService)
+                    DeviceLockStateStore.clearPomodoroState(this@FocusLockService)
+                }
             }
             FocusWidgetProvider.requestUpdate(this@FocusLockService)
             if (shouldReturnToApp) {
@@ -778,8 +805,22 @@ class FocusLockService : Service() {
 
         if (pkg == SYSTEMUI_PACKAGE) return true
 
+        if (pkg == "android") {
+            return classMatchesAuth || clsLower.contains("resolveractivity") || clsLower.contains("chooseractivity")
+        }
+
+        if (pkg == "com.samsung.android.biometrics.app.setting" || pkg == "com.samsung.android.da.daagent") {
+            return true
+        }
+
+        // Scoped OEM AppLock / Dual-App chooser packages: allow ONLY verification or dual-app chooser classes
+        // (never general cleaner/settings/app-info/force-stop screens).
+        if (SCOPED_OEM_APPLOCK_PACKAGES.contains(pkg)) {
+            return classMatchesAuth ||
+                (now < activeAppLaunchGraceUntilMs() && clsLower.isBlank())
+        }
+
         return classMatchesAuth ||
-            APP_LOCK_PACKAGES.contains(pkg) ||
             pkgLower.contains("applock") ||
             pkgLower.contains("biometric")
     }
@@ -934,48 +975,55 @@ class FocusLockService : Service() {
     }
 
     private fun triggerNaturalCompletionAlert(subjectLabel: String) {
+        val soundEnabled = DeviceLockStateStore.isLockEndSoundEnabled(this)
+        val vibrationEnabled = DeviceLockStateStore.isLockEndVibrationEnabled(this)
+
         // 1. Short ringtone alert (auto-stopped after 4s)
-        runCatching {
-            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-            if (uri != null) {
-                val ringtone = RingtoneManager.getRingtone(applicationContext, uri)
-                if (ringtone != null) {
-                    ringtone.audioAttributes = AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                    ringtone.play()
-                    Handler(Looper.getMainLooper()).postDelayed({
-                        runCatching {
-                            if (ringtone.isPlaying) ringtone.stop()
-                        }
-                    }, 4_000L)
+        if (soundEnabled) {
+            runCatching {
+                val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                if (uri != null) {
+                    val ringtone = RingtoneManager.getRingtone(applicationContext, uri)
+                    if (ringtone != null) {
+                        ringtone.audioAttributes = AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                        ringtone.play()
+                        Handler(Looper.getMainLooper()).postDelayed({
+                            runCatching {
+                                if (ringtone.isPlaying) ringtone.stop()
+                            }
+                        }, 4_000L)
+                    }
                 }
             }
         }
 
         // 2. Double-pulse vibration across API 24-36
-        runCatching {
-            val pattern = longArrayOf(0, 300, 150, 300, 150, 450)
-            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-                vm.defaultVibrator
-            } else {
-                @Suppress("DEPRECATION")
-                getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val effect = VibrationEffect.createWaveform(pattern, -1)
-                val attrs = VibrationAttributes.Builder()
-                    .setUsage(VibrationAttributes.USAGE_ALARM)
-                    .build()
-                vibrator.vibrate(effect, attrs)
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
-            } else {
-                @Suppress("DEPRECATION")
-                vibrator.vibrate(pattern, -1)
+        if (vibrationEnabled) {
+            runCatching {
+                val pattern = longArrayOf(0, 300, 150, 300, 150, 450)
+                val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+                    vm.defaultVibrator
+                } else {
+                    @Suppress("DEPRECATION")
+                    getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val effect = VibrationEffect.createWaveform(pattern, -1)
+                    val attrs = VibrationAttributes.Builder()
+                        .setUsage(VibrationAttributes.USAGE_ALARM)
+                        .build()
+                    vibrator.vibrate(effect, attrs)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator.vibrate(pattern, -1)
+                }
             }
         }
 
@@ -1058,7 +1106,7 @@ class FocusLockService : Service() {
         const val ACTION_LOCK_ENDED = "com.iamfocused.app.ACTION_LOCK_ENDED"
 
         private const val DIALER_GRACE_MS = 20_000L
-        private const val ALLOWED_APP_LAUNCH_GRACE_MS = 20_000L
+        private const val ALLOWED_APP_LAUNCH_GRACE_MS = 10_000L
         private const val REASSERT_COOLDOWN_MS = 900L
         private const val MAX_REASSERT_ATTEMPTS = 2
         private const val SYSTEMUI_PACKAGE = "com.android.systemui"
@@ -1084,19 +1132,24 @@ class FocusLockService : Service() {
             "credential",
             "authcontainer",
             "authactivity",
-            "keyguardconfirm"
+            "keyguardconfirm",
+            "dualapp",
+            "multiapp",
+            "chooser",
+            "resolver"
         )
 
-        private val APP_LOCK_PACKAGES = setOf(
+        private val SCOPED_OEM_APPLOCK_PACKAGES = setOf(
+            "com.miui.securitycore",
             "com.miui.securitycenter",
             "com.miui.guardprovider",
             "com.oplus.safecenter",
             "com.coloros.safecenter",
+            "com.oplus.multiapp",
             "com.oplus.securitypermission",
             "com.oneplus.applock",
             "com.nothing.applock",
             "com.nothing.securitycenter",
-            "com.samsung.android.biometrics.app.setting",
             "com.samsung.android.knox.containercore",
             "com.iqoo.secure",
             "com.vivo.abe",

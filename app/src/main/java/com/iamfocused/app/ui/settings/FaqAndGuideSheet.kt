@@ -141,6 +141,30 @@ fun FaqAndGuideSheet(
                 titleBn = "প্রশ্ন: আমার কোনো ব্যক্তিগত ডাটা বা অ্যাপ তালিকা কি সার্ভারে যায়?",
                 bodyEn = "Never. I Am Focused runs 100% offline. You can export or restore your own JSON backup anytime in Settings.",
                 bodyBn = "না। আই অ্যাম ফোকাসড ১০০% অফলাইনে কাজ করে। সেটিংস থেকে যেকোনো সময় JSON ব্যাকআপ নিতে পারবেন।"
+            ),
+            GuideItem(
+                titleEn = "Q: Samsung phones blocking APK install or Restricted Settings?",
+                titleBn = "প্রশ্ন: Samsung ফোনে APK ইনস্টল বা অনুমতি ব্লক দেখালে কী করব?",
+                bodyEn = "If sideloading is blocked, temporarily disable Settings → Security and privacy → Auto Blocker. If Overlay or Usage Access is grayed out, open App Info → top-right ⋮ → 'Allow restricted settings'.",
+                bodyBn = "APK ইনস্টল আটকে দিলে Settings → Security and privacy → Auto Blocker সাময়িকভাবে বন্ধ করুন। আর অনুমতি ধূসর দেখালে App Info → উপরে ⋮ মেনু → 'Allow restricted settings' চালু করুন।"
+            ),
+            GuideItem(
+                titleEn = "Q: Honor (MagicOS) & Huawei background lock stops?",
+                titleBn = "প্রশ্ন: Honor (MagicOS) বা Huawei ফোনে ব্যাকগ্রাউন্ড লক বন্ধ হয়ে গেলে?",
+                bodyEn = "Open Settings → Battery → App launch → I Am Focused → switch off automatic and choose 'Manage manually', then enable Auto-launch, Secondary launch, and Run in background.",
+                bodyBn = "Settings → Battery → App launch → I Am Focused → স্বয়ংক্রিয় বন্ধ করে 'Manage manually' দিন এবং Auto-launch, Secondary launch ও Run in background চালু করুন।"
+            ),
+            GuideItem(
+                titleEn = "Q: Xiaomi / Redmi / Poco / Realme / Oppo kills long locks?",
+                titleBn = "প্রশ্ন: Xiaomi / Redmi / Poco / Realme / Oppo-তে দীর্ঘ লক থেমে যায় কেন?",
+                bodyEn = "Enable Autostart / Auto-launch, set Battery Saver to 'No restrictions', and lock I Am Focused in the Recents screen so the system memory cleaner never closes it.",
+                bodyBn = "App Info থেকে Autostart / Auto-launch চালু করুন, Battery Saver-এ 'No restrictions' দিন এবং Recents স্ক্রিনে অ্যাপটি লক করে রাখুন।"
+            ),
+            GuideItem(
+                titleEn = "Q: Getting 'App not installed' or update conflict?",
+                titleBn = "প্রশ্ন: 'App not installed' বা আপডেট এরর দেখালে কী করব?",
+                bodyEn = "If updating from an older test build with a different signing key, go to Settings → Data & Backup → Export first, uninstall the old build, install the new APK, and tap Restore.",
+                bodyBn = "পুরনো টেস্ট বিল্ড থেকে সিগনেচার অমিল হলে আগে Settings → ডাটা ও ব্যাকআপ → Export করুন, পুরনো অ্যাপ আনইনস্টল করে নতুন APK ইনস্টল করুন এবং Restore চাপুন।"
             )
         )
     }

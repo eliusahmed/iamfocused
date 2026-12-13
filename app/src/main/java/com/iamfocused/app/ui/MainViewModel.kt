@@ -9,16 +9,21 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.iamfocused.app.BuildConfig
 import com.iamfocused.app.FocusedApp
 import com.iamfocused.app.data.local.db.SubjectEntity
 import com.iamfocused.app.data.local.db.TimeSlotEntity
+import com.iamfocused.app.data.local.prefs.DeviceLockStateStore
 import com.iamfocused.app.data.repository.StatsSnapshot
 import com.iamfocused.app.domain.model.ActiveLockState
 import com.iamfocused.app.domain.model.AppLanguage
+import com.iamfocused.app.domain.model.PomodoroPhase
+import com.iamfocused.app.domain.model.PomodoroState
 import com.iamfocused.app.domain.model.StrictnessLevel
 import com.iamfocused.app.domain.model.ThemeMode
 import com.iamfocused.app.domain.model.UserSettings
 import com.iamfocused.app.service.FocusLockService
+import com.iamfocused.app.service.PomodoroAlarmReceiver
 import com.iamfocused.app.service.SlotScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
@@ -66,6 +71,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         strictness: StrictnessLevel,
         enableDnd: Boolean
     ) {
+        PomodoroAlarmReceiver.cancelBreakAlarms(getApplication())
+        PomodoroAlarmReceiver.cancelBreakNotifications(getApplication())
+        DeviceLockStateStore.clearPomodoroState(getApplication())
         FocusLockService.startLock(
             context = getApplication(),
             subjectId = subjectId,
@@ -74,6 +82,74 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             strictness = strictness,
             enableDnd = enableDnd
         )
+    }
+
+    fun startPomodoro(
+        subjectId: Long,
+        workDurationSec: Long,
+        breakDurationSec: Long,
+        totalRounds: Int,
+        strictness: StrictnessLevel,
+        enableDnd: Boolean
+    ) {
+        val ctx = getApplication<Application>()
+        PomodoroAlarmReceiver.cancelBreakAlarms(ctx)
+        PomodoroAlarmReceiver.cancelBreakNotifications(ctx)
+        val state = PomodoroState(
+            isPomodoroActive = true,
+            totalRounds = totalRounds,
+            currentRound = 1,
+            workDurationSec = workDurationSec,
+            breakDurationSec = breakDurationSec,
+            phase = PomodoroPhase.WORK,
+            breakEndEpochMs = 0L,
+            subjectId = subjectId,
+            strictness = strictness,
+            autoDnd = enableDnd
+        )
+        DeviceLockStateStore.savePomodoroState(ctx, state)
+        FocusLockService.startLock(
+            context = ctx,
+            subjectId = subjectId,
+            slotId = null,
+            durationSeconds = workDurationSec,
+            strictness = strictness,
+            enableDnd = enableDnd
+        )
+    }
+
+    fun startNextPomodoroRoundNow() {
+        val ctx = getApplication<Application>()
+        val state = DeviceLockStateStore.readPomodoroState(ctx)
+        if (!state.isPomodoroActive || state.phase != PomodoroPhase.BREAK) return
+        PomodoroAlarmReceiver.cancelBreakAlarms(ctx)
+        PomodoroAlarmReceiver.cancelBreakNotifications(ctx)
+        val nextRound = state.currentRound + 1
+        if (nextRound > state.totalRounds) {
+            DeviceLockStateStore.clearPomodoroState(ctx)
+            return
+        }
+        val workState = state.copy(
+            currentRound = nextRound,
+            phase = PomodoroPhase.WORK,
+            breakEndEpochMs = 0L
+        )
+        DeviceLockStateStore.savePomodoroState(ctx, workState)
+        FocusLockService.startLock(
+            context = ctx,
+            subjectId = workState.subjectId,
+            slotId = null,
+            durationSeconds = workState.workDurationSec,
+            strictness = workState.strictness,
+            enableDnd = workState.autoDnd
+        )
+    }
+
+    fun stopPomodoro() {
+        val ctx = getApplication<Application>()
+        PomodoroAlarmReceiver.cancelBreakAlarms(ctx)
+        PomodoroAlarmReceiver.cancelBreakNotifications(ctx)
+        DeviceLockStateStore.clearPomodoroState(ctx)
     }
 
     fun saveSlot(slot: TimeSlotEntity) {
@@ -146,6 +222,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val lm = getApplication<Application>().getSystemService(LocaleManager::class.java)
                 lm?.applicationLocales = LocaleList.forLanguageTags(language.code)
             }
+            com.iamfocused.app.widget.FocusWidgetProvider.requestUpdate(getApplication())
         }
     }
 
@@ -164,6 +241,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setDefaultStrictness(level: StrictnessLevel) {
         viewModelScope.launch {
             repo.updateSettings { it.copy(defaultStrictness = level) }
+        }
+    }
+
+    fun setLockEndSoundEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.updateSettings { it.copy(lockEndSoundEnabled = enabled) }
+        }
+    }
+
+    fun setLockEndVibrationEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.updateSettings { it.copy(lockEndVibrationEnabled = enabled) }
+        }
+    }
+
+    fun setCustomWallpaper(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.updateSettings { it.copy(hasCustomWallpaper = enabled) }
+        }
+    }
+
+    fun setWallpaperDimAlpha(alpha: Float) {
+        viewModelScope.launch {
+            repo.updateSettings { it.copy(wallpaperDimAlpha = alpha.coerceIn(0.25f, 0.85f)) }
+        }
+    }
+
+    fun setCustomPinnedQuote(quote: String) {
+        viewModelScope.launch {
+            repo.updateSettings { it.copy(customPinnedQuote = quote.trim().take(150)) }
+            com.iamfocused.app.widget.FocusWidgetProvider.requestUpdate(getApplication())
+        }
+    }
+
+    fun setShowLockScreenTodos(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.updateSettings { it.copy(showLockScreenTodos = enabled) }
         }
     }
 
@@ -211,7 +325,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun markOnboardingSeen() {
         viewModelScope.launch {
-            repo.updateSettings { it.copy(onboardingSeen = true) }
+            repo.updateSettings {
+                it.copy(
+                    onboardingSeen = true,
+                    lastSeenVersionCode = BuildConfig.VERSION_CODE
+                )
+            }
+        }
+    }
+
+    fun markWhatsNewSeen() {
+        viewModelScope.launch {
+            repo.updateSettings {
+                it.copy(lastSeenVersionCode = BuildConfig.VERSION_CODE)
+            }
         }
     }
 

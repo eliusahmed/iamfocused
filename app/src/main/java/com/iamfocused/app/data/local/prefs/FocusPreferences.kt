@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -46,6 +47,13 @@ class FocusPreferences(private val context: Context) {
         val ONBOARDING_SEEN = booleanPreferencesKey("onboarding_seen")
         val WHITELISTED_PACKAGES = stringSetPreferencesKey("whitelisted_packages")
         val HAS_SEEDED_DEFAULT_SUBJECTS = booleanPreferencesKey("has_seeded_default_subjects")
+        val LOCK_END_SOUND = booleanPreferencesKey("lock_end_sound_enabled")
+        val LOCK_END_VIBRATION = booleanPreferencesKey("lock_end_vibration_enabled")
+        val HAS_CUSTOM_WALLPAPER = booleanPreferencesKey("has_custom_wallpaper")
+        val WALLPAPER_DIM_ALPHA = floatPreferencesKey("wallpaper_dim_alpha")
+        val CUSTOM_PINNED_QUOTE = stringPreferencesKey("custom_pinned_quote")
+        val SHOW_LOCK_SCREEN_TODOS = booleanPreferencesKey("show_lock_screen_todos")
+        val LAST_SEEN_VERSION_CODE = intPreferencesKey("last_seen_version_code")
     }
 
     val activeLockFlow: Flow<ActiveLockState> = context.focusDataStore.data.map { prefs ->
@@ -75,7 +83,14 @@ class FocusPreferences(private val context: Context) {
                 ?: StrictnessLevel.STANDARD,
             autoDndQuickLock = prefs[Keys.AUTO_DND_QUICK] ?: true,
             onboardingSeen = prefs[Keys.ONBOARDING_SEEN] ?: false,
-            whitelistedPackages = prefs[Keys.WHITELISTED_PACKAGES] ?: emptySet()
+            whitelistedPackages = prefs[Keys.WHITELISTED_PACKAGES] ?: emptySet(),
+            lockEndSoundEnabled = prefs[Keys.LOCK_END_SOUND] ?: true,
+            lockEndVibrationEnabled = prefs[Keys.LOCK_END_VIBRATION] ?: true,
+            hasCustomWallpaper = prefs[Keys.HAS_CUSTOM_WALLPAPER] ?: false,
+            wallpaperDimAlpha = (prefs[Keys.WALLPAPER_DIM_ALPHA] ?: 0.55f).coerceIn(0.25f, 0.85f),
+            customPinnedQuote = prefs[Keys.CUSTOM_PINNED_QUOTE] ?: "",
+            showLockScreenTodos = prefs[Keys.SHOW_LOCK_SCREEN_TODOS] ?: true,
+            lastSeenVersionCode = prefs[Keys.LAST_SEEN_VERSION_CODE] ?: 0
         )
     }
 
@@ -130,8 +145,33 @@ class FocusPreferences(private val context: Context) {
             prefs[Keys.AUTO_DND_QUICK] = updated.autoDndQuickLock
             prefs[Keys.ONBOARDING_SEEN] = updated.onboardingSeen
             prefs[Keys.WHITELISTED_PACKAGES] = updated.whitelistedPackages
+            prefs[Keys.LOCK_END_SOUND] = updated.lockEndSoundEnabled
+            prefs[Keys.LOCK_END_VIBRATION] = updated.lockEndVibrationEnabled
+            prefs[Keys.HAS_CUSTOM_WALLPAPER] = updated.hasCustomWallpaper
+            prefs[Keys.WALLPAPER_DIM_ALPHA] = updated.wallpaperDimAlpha.coerceIn(0.25f, 0.85f)
+            prefs[Keys.CUSTOM_PINNED_QUOTE] = updated.customPinnedQuote.take(150)
+            prefs[Keys.SHOW_LOCK_SCREEN_TODOS] = updated.showLockScreenTodos
+            prefs[Keys.LAST_SEEN_VERSION_CODE] = updated.lastSeenVersionCode
         }
         DeviceLockStateStore.saveWhitelist(context, updated.whitelistedPackages)
+        DeviceLockStateStore.saveLockEndAlertPrefs(
+            context,
+            soundEnabled = updated.lockEndSoundEnabled,
+            vibrationEnabled = updated.lockEndVibrationEnabled
+        )
+        DeviceLockStateStore.saveShowLockScreenTodos(context, updated.showLockScreenTodos)
+    }
+
+    val lastSeenVersionCodeFlow: Flow<Int> = context.focusDataStore.data.map { prefs ->
+        prefs[Keys.LAST_SEEN_VERSION_CODE] ?: 0
+    }
+
+    suspend fun getLastSeenVersionCode(): Int = lastSeenVersionCodeFlow.first()
+
+    suspend fun setLastSeenVersionCode(versionCode: Int) {
+        context.focusDataStore.edit { prefs ->
+            prefs[Keys.LAST_SEEN_VERSION_CODE] = versionCode
+        }
     }
 
     suspend fun hasSeededDefaultSubjects(): Boolean =

@@ -6,6 +6,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.LauncherActivityInfo
+import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Build
@@ -13,7 +15,9 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.Process
 import android.os.SystemClock
+import android.os.UserHandle
 import android.view.WindowManager
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -52,9 +56,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,6 +68,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -82,7 +89,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -98,6 +107,7 @@ import com.iamfocused.app.MainActivity
 import com.iamfocused.app.data.local.prefs.DeviceLockStateStore
 import com.iamfocused.app.domain.model.ActiveLockState
 import com.iamfocused.app.domain.model.AppLanguage
+import com.iamfocused.app.domain.model.PomodoroPhase
 import com.iamfocused.app.domain.model.StrictnessLevel
 import com.iamfocused.app.domain.model.ThemeMode
 import com.iamfocused.app.service.FocusLockService
@@ -106,8 +116,12 @@ import com.iamfocused.app.ui.components.NotesBottomSheet
 import com.iamfocused.app.ui.components.bi
 import com.iamfocused.app.ui.theme.FocusedTheme
 import com.iamfocused.app.util.AmbientSoundPlayer
+import com.iamfocused.app.util.AmbientSoundType
 import com.iamfocused.app.util.PermissionHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -136,6 +150,7 @@ class LockOverlayActivity : ComponentActivity() {
     private var lastAppliedCallUiActive = false
 
     private var audioModeListener: AudioManager.OnModeChangedListener? = null
+    private var dualProfileChoiceState by mutableStateOf<Pair<String, List<Pair<UserHandle, LauncherActivityInfo>>>?>(null)
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val settledFocusNotifyRunnable = Runnable {
@@ -222,21 +237,33 @@ ContextCompat.registerReceiver(
                 LockScreenContent(
                     activeLock = activeLock,
                     whitelistedPackages = settings.whitelistedPackages,
+                    hasCustomWallpaper = settings.hasCustomWallpaper,
+                    wallpaperDimAlpha = settings.wallpaperDimAlpha,
+                    customPinnedQuote = settings.customPinnedQuote,
+                    showLockScreenTodos = settings.showLockScreenTodos,
                     isBangla = settings.language == AppLanguage.BANGLA,
                     soundPlayer = soundPlayer,
                     onDialogStateChanged = { open -> isInternalDialogOpen = open },
                     onTick = { syncCallBarsIfNeeded(force = false) },
                     onLaunchStudyApp = { pkg ->
-                        val launchIntent = resolveStudyAppLaunchIntent(pkg)
-                        if (launchIntent != null) {
-                            allowExternalSwitchUntilElapsedMs = SystemClock.elapsedRealtime() + EXTERNAL_SWITCH_GRACE_MS
-                            cancelPendingFocusHandlers()
-                            FocusLockService.grantAllowedAppLaunchGrace(this, pkg)
-                            launchIntent.addFlags(
-                                Intent.FLAG_ACTIVITY_NEW_TASK or
-                                    Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-                            )
-                            runCatching { startActivity(launchIntent) }
+                        val profiles = resolveStudyAppProfiles(pkg)
+                        if (profiles.size > 1) {
+                            dualProfileChoiceState = pkg to profiles
+                        } else if (profiles.size == 1) {
+                            val (userHandle, activityInfo) = profiles.first()
+                            launchStudyAppProfile(pkg, userHandle, activityInfo)
+                        } else {
+                            val launchIntent = resolveStudyAppLaunchIntent(pkg)
+                            if (launchIntent != null) {
+                                allowExternalSwitchUntilElapsedMs = SystemClock.elapsedRealtime() + EXTERNAL_SWITCH_GRACE_MS
+                                cancelPendingFocusHandlers()
+                                FocusLockService.grantAllowedAppLaunchGrace(this, pkg)
+                                launchIntent.addFlags(
+                                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                                        Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                                )
+                                runCatching { startActivity(launchIntent) }
+                            }
                         }
                     },
                     onEmergencyCall = { phoneNumber ->
@@ -259,6 +286,46 @@ ContextCompat.registerReceiver(
                         } else {
                             returnToMainApp()
                             finish()
+                        }
+                    }
+                )
+            }
+
+            dualProfileChoiceState?.let { (pkg, profiles) ->
+                AlertDialog(
+                    onDismissRequest = { dualProfileChoiceState = null },
+                    title = {
+                        Text(
+                            if (settings.language == AppLanguage.BANGLA) "অ্যাপ প্রোফাইল বেছে নিন"
+                            else "Choose App Profile"
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            profiles.forEachIndexed { idx, (userHandle, activityInfo) ->
+                                val isPrimary = userHandle == Process.myUserHandle()
+                                val profileLabel = if (isPrimary) {
+                                    if (settings.language == AppLanguage.BANGLA) "প্রাইমারি (মূল অ্যাপ)" else "Primary"
+                                } else {
+                                    if (settings.language == AppLanguage.BANGLA) "ডুয়াল / ওয়ার্ক প্রোফাইল" else "Dual / Work Profile"
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        dualProfileChoiceState = null
+                                        launchStudyAppProfile(pkg, userHandle, activityInfo)
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("${activityInfo.label} • $profileLabel")
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {},
+                    dismissButton = {
+                        TextButton(onClick = { dualProfileChoiceState = null }) {
+                            Text(if (settings.language == AppLanguage.BANGLA) "বাতিল" else "Cancel")
                         }
                     }
                 )
@@ -328,6 +395,60 @@ ContextCompat.registerReceiver(
         cancelPendingFocusHandlers()
         if (!isExternalSwitchAllowed()) {
             reassertIfLeavingInteractively(showWindowShield = true)
+        }
+    }
+
+    private fun resolveStudyAppProfiles(pkg: String): List<Pair<UserHandle, LauncherActivityInfo>> {
+        val launcherApps = getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps ?: return emptyList()
+        val result = mutableListOf<Pair<UserHandle, LauncherActivityInfo>>()
+        runCatching {
+           val profiles = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+    launcherApps.profiles
+} else {
+    listOf(android.os.Process.myUserHandle())
+}
+profiles.forEach { userHandle ->
+                val list = launcherApps.getActivityList(pkg, userHandle)
+                val first = list.firstOrNull()
+                if (first != null) {
+                    result.add(userHandle to first)
+                }
+            }
+        }
+        return result
+    }
+
+    private fun launchStudyAppProfile(
+        pkg: String,
+        userHandle: UserHandle,
+        activityInfo: LauncherActivityInfo
+    ) {
+        allowExternalSwitchUntilElapsedMs = SystemClock.elapsedRealtime() + EXTERNAL_SWITCH_GRACE_MS
+        cancelPendingFocusHandlers()
+        FocusLockService.grantAllowedAppLaunchGrace(this, pkg)
+
+        if (userHandle == Process.myUserHandle()) {
+            val directIntent = (resolveStudyAppLaunchIntent(pkg) ?: Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+                component = activityInfo.componentName
+            }).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            }
+            if (runCatching { startActivity(directIntent) }.isSuccess) {
+                return
+            }
+        }
+
+        val launcherApps = getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+        val launched = runCatching {
+            launcherApps?.startMainActivity(activityInfo.componentName, userHandle, null, null)
+            launcherApps != null
+        }.getOrDefault(false)
+        if (!launched) {
+            resolveStudyAppLaunchIntent(pkg)?.let { fallback ->
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                runCatching { startActivity(fallback) }
+            }
         }
     }
 
@@ -461,6 +582,10 @@ ContextCompat.registerReceiver(
 private fun LockScreenContent(
     activeLock: ActiveLockState,
     whitelistedPackages: Set<String>,
+    hasCustomWallpaper: Boolean,
+    wallpaperDimAlpha: Float,
+    customPinnedQuote: String,
+    showLockScreenTodos: Boolean,
     isBangla: Boolean,
     soundPlayer: AmbientSoundPlayer,
     onDialogStateChanged: (Boolean) -> Unit,
@@ -475,7 +600,8 @@ private fun LockScreenContent(
     val scope = rememberCoroutineScope()
     val lockContext = LocalContext.current
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var isAmbientPlaying by remember { mutableStateOf(false) }
+    var activeSoundType by remember { mutableStateOf(soundPlayer.currentType) }
+    var showSoundSheet by remember { mutableStateOf(false) }
     var showNotesSheet by remember { mutableStateOf(false) }
     var notesList by remember { mutableStateOf(DeviceLockStateStore.getNotes(lockContext)) }
     var showEmergencyDialog by remember { mutableStateOf(false) }
@@ -483,9 +609,29 @@ private fun LockScreenContent(
     var lockdownNotice by remember { mutableStateOf(false) }
     var showMistakeUndoDialog by remember { mutableStateOf(false) }
     var quoteIndex by remember { mutableIntStateOf(Random.nextInt(BRUTAL_QUOTES.size)) }
+    val pomodoroState = remember(activeLock.sessionId) {
+        DeviceLockStateStore.readPomodoroState(lockContext)
+    }
+    var wallpaperBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+
+    LaunchedEffect(hasCustomWallpaper) {
+        wallpaperBitmap = if (hasCustomWallpaper) {
+            withContext(Dispatchers.IO) {
+                val file = File(lockContext.filesDir, "lock_wallpaper.jpg")
+                if (file.exists()) {
+                    runCatching {
+                        android.graphics.BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
+                    }.getOrNull()
+                } else null
+            }
+        } else {
+            null
+        }
+    }
 
     LaunchedEffect(
         showNotesSheet,
+        showSoundSheet,
         showEmergencyDialog,
         showExitChallenge,
         lockdownNotice,
@@ -493,6 +639,7 @@ private fun LockScreenContent(
     ) {
         onDialogStateChanged(
             showNotesSheet ||
+                showSoundSheet ||
                 showEmergencyDialog ||
                 showExitChallenge ||
                 lockdownNotice ||
@@ -554,13 +701,28 @@ private fun LockScreenContent(
     val currentDateText = currentInstant.format(currentDateFormatter)
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Animated Aurora + Snow + Colorful Falling Leaves
-        AuroraSnowAndLeavesBackground()
+        val customBmp = wallpaperBitmap
+        if (customBmp != null) {
+            Image(
+                bitmap = customBmp,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = wallpaperDimAlpha.coerceIn(0.25f, 0.85f)))
+            )
+        } else {
+            // Animated Aurora + Snow + Colorful Falling Leaves
+            AuroraSnowAndLeavesBackground()
+        }
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 22.dp, vertical = 34.dp),
+                .padding(horizontal = 22.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -623,6 +785,26 @@ private fun LockScreenContent(
                     )
                 }
 
+                if (pomodoroState.isPomodoroActive && pomodoroState.phase == PomodoroPhase.WORK) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color(0x332DD4BF),
+                        border = BorderStroke(1.dp, Color(0x662DD4BF))
+                    ) {
+                        Text(
+                            text = bi(
+                                isBangla,
+                                "Pomodoro • Round ${pomodoroState.currentRound}/${pomodoroState.totalRounds}",
+                                "পোমোডোরো • রাউন্ড ${pomodoroState.currentRound}/${pomodoroState.totalRounds}"
+                            ),
+                            color = Color(0xFF99F6E4),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = Color(0x22FFFFFF),
@@ -630,7 +812,7 @@ private fun LockScreenContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(18.dp))
-                        .clickable {
+                        .clickable(enabled = customPinnedQuote.isBlank()) {
                             if (BRUTAL_QUOTES.size > 1) {
                                 var next = Random.nextInt(BRUTAL_QUOTES.size)
                                 if (next == quoteIndex) next = (quoteIndex + 1) % BRUTAL_QUOTES.size
@@ -649,8 +831,15 @@ private fun LockScreenContent(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(10.dp))
+                        val displayedQuote = if (customPinnedQuote.isNotBlank()) {
+                            customPinnedQuote
+                        } else if (isBangla) {
+                            currentQuote.bn
+                        } else {
+                            currentQuote.en
+                        }
                         AnimatedContent(
-                            targetState = if (isBangla) currentQuote.bn else currentQuote.en,
+                            targetState = displayedQuote,
                             transitionSpec = {
                                 (fadeIn() + slideInVertically { it / 3 }) togetherWith
                                     (fadeOut() + slideOutVertically { -it / 3 })
@@ -676,6 +865,82 @@ private fun LockScreenContent(
                 isLongHours = hrs >= 100,
                 isBangla = isBangla
             )
+
+            // Optional Compact 3-Item To-Do Card
+            val uncheckedItems = remember(notesList) {
+                notesList.mapIndexedNotNull { idx, item -> if (!item.isDone) idx to item else null }
+            }
+            if (showLockScreenTodos && uncheckedItems.isNotEmpty()) {
+                val visibleTodos = uncheckedItems.take(3)
+                val extraCount = uncheckedItems.size - visibleTodos.size
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.Black.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, Color(0x28FFFFFF)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = bi(isBangla, "Notes & To-Do", "নোট ও টু-ডু"),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFF5EEAD4),
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable {
+                                    notesList = DeviceLockStateStore.getNotes(lockContext)
+                                    showNotesSheet = true
+                                }
+                            )
+                            if (extraCount > 0) {
+                                Text(
+                                    text = bi(isBangla, "+$extraCount more", "+${extraCount}টি আরও"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFCBD5E1),
+                                    modifier = Modifier.clickable {
+                                        notesList = DeviceLockStateStore.getNotes(lockContext)
+                                        showNotesSheet = true
+                                    }
+                                )
+                            }
+                        }
+                        visibleTodos.forEach { (origIdx, item) ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        notesList = DeviceLockStateStore.toggleNote(lockContext, origIdx)
+                                    }
+                                    .padding(vertical = 3.dp, horizontal = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.RadioButtonUnchecked,
+                                    contentDescription = null,
+                                    tint = Color(0xFF5EEAD4),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = item.text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             // Bottom Allowed Study Apps + Glassmorphic Dock + Exit Option
             val isLockdown = activeLock.strictness == StrictnessLevel.LOCKDOWN
@@ -797,20 +1062,21 @@ private fun LockScreenContent(
                             )
                         }
 
+                        val soundActive = activeSoundType != AmbientSoundType.OFF
                         FilledTonalButton(
-                            onClick = { isAmbientPlaying = soundPlayer.toggle(scope) },
+                            onClick = { showSoundSheet = true },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(14.dp),
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
                             colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = if (isAmbientPlaying) Color(0x6610B981) else Color(0x33A78BFA),
+                                containerColor = if (soundActive) Color(0x6610B981) else Color(0x33A78BFA),
                                 contentColor = Color.White
                             )
                         ) {
                             Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = bi(isBangla, if (isAmbientPlaying) "Rain On" else "Rain", "শব্দ"),
+                                text = if (isBangla) activeSoundType.labelBn else activeSoundType.labelEn,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
@@ -888,6 +1154,65 @@ private fun LockScreenContent(
             onClearCompleted = { notesList = DeviceLockStateStore.clearCompletedNotes(lockContext) },
             onDismiss = { showNotesSheet = false }
         )
+    }
+
+    if (showSoundSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showSoundSheet = false },
+            containerColor = Color(0xFF0A0F1A),
+            contentColor = Color(0xFFF1F5F9)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = bi(isBangla, "Ambient Study Sound", "পড়ার অ্যাম্বিয়েন্ট সাউন্ড"),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+                AmbientSoundType.entries.forEach { soundType ->
+                    val selected = activeSoundType == soundType
+                    val title = if (soundType == AmbientSoundType.OFF) {
+                        bi(isBangla, "Off", "বন্ধ")
+                    } else {
+                        if (isBangla) soundType.labelBn else soundType.labelEn
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) Color(0x332DD4BF) else Color(0x14FFFFFF))
+                            .clickable {
+                                activeSoundType = soundPlayer.select(scope, soundType)
+                                showSoundSheet = false
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = Color.White,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                        )
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = Color(0xFF2DD4BF),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+        }
     }
 
     if (showEmergencyDialog) {

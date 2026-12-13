@@ -67,6 +67,7 @@ import com.iamfocused.app.ui.components.ExamDatePickerDialog
 import com.iamfocused.app.ui.components.NotesBottomSheet
 import com.iamfocused.app.ui.components.PermissionSetupSheet
 import com.iamfocused.app.ui.components.PreLockCountdownDialog
+import com.iamfocused.app.ui.components.WhatsNewDialog
 import com.iamfocused.app.ui.components.WhitelistedAppsSheet
 import com.iamfocused.app.ui.components.bi
 import com.iamfocused.app.ui.components.formatDurationSeconds
@@ -78,6 +79,7 @@ import com.iamfocused.app.ui.stats.StatsScreen
 import com.iamfocused.app.ui.theme.FocusedTheme
 import com.iamfocused.app.ui.theme.LocalIsDarkGlass
 import com.iamfocused.app.util.PermissionHelper
+import com.iamfocused.app.widget.FocusWidgetProvider
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import kotlin.random.Random
@@ -95,9 +97,36 @@ class MainActivity : ComponentActivity() {
         MainViewModel.Factory(application)
     }
 
+    private var pendingWidgetMinutes by mutableIntStateOf(0)
+    private var pendingWidgetPomodoro by mutableStateOf(false)
+    private var launchedFromWidget by mutableStateOf(false)
+
+    private fun consumeWidgetLaunchIntent(intent: Intent?) {
+        if (intent == null) return
+        val quickMins = intent.getIntExtra(FocusWidgetProvider.EXTRA_WIDGET_QUICK_MINUTES, 0)
+        val quickPomo = intent.getBooleanExtra(FocusWidgetProvider.EXTRA_WIDGET_QUICK_POMODORO, false)
+        if (quickMins > 0) {
+            pendingWidgetMinutes = quickMins
+            launchedFromWidget = true
+            intent.removeExtra(FocusWidgetProvider.EXTRA_WIDGET_QUICK_MINUTES)
+        }
+        if (quickPomo) {
+            pendingWidgetPomodoro = true
+            launchedFromWidget = true
+            intent.removeExtra(FocusWidgetProvider.EXTRA_WIDGET_QUICK_POMODORO)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeWidgetLaunchIntent(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        consumeWidgetLaunchIntent(intent)
 
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -161,6 +190,51 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            LaunchedEffect(pendingWidgetMinutes, pendingWidgetPomodoro, subjects, activeLock.isLocked, activeLock.endAtMs) {
+                val mins = pendingWidgetMinutes
+                val pomo = pendingWidgetPomodoro
+                if (mins <= 0 && !pomo) return@LaunchedEffect
+
+                val status = PermissionHelper.checkAll(context)
+                if (!status.isCoreLockReady) {
+                    pendingWidgetMinutes = 0
+                    pendingWidgetPomodoro = false
+                    selectedTab = 0
+                    showSettings = false
+                    showPermissions = true
+                    return@LaunchedEffect
+                }
+
+                val dpLocked = DeviceLockStateStore.read(context).isLocked
+                val lockedNow = (activeLock.isLocked && activeLock.endAtMs > System.currentTimeMillis()) || dpLocked
+                if (lockedNow) {
+                    pendingWidgetMinutes = 0
+                    pendingWidgetPomodoro = false
+                    return@LaunchedEffect
+                }
+
+                val subjectId = subjects.firstOrNull()?.id ?: 1L
+                pendingWidgetMinutes = 0
+                pendingWidgetPomodoro = false
+                if (pomo) {
+                    viewModel.startPomodoro(
+                        subjectId = subjectId,
+                        workDurationSec = 25 * 60L,
+                        breakDurationSec = 5 * 60L,
+                        totalRounds = 4,
+                        strictness = settings.defaultStrictness,
+                        enableDnd = settings.autoDndQuickLock
+                    )
+                } else {
+                    viewModel.startQuickLock(
+                        subjectId = subjectId,
+                        durationSeconds = mins * 60L,
+                        strictness = settings.defaultStrictness,
+                        enableDnd = settings.autoDndQuickLock
+                    )
+                }
+            }
+
             FocusedTheme(themeMode = settings.themeMode) {
                 val isBangla = settings.language == AppLanguage.BANGLA
                 val isDarkGlass = LocalIsDarkGlass.current
@@ -182,6 +256,12 @@ class MainActivity : ComponentActivity() {
                             onSetAutoDnd = viewModel::setAutoDndQuickLock,
                             onSetLanguage = viewModel::setLanguage,
                             onSetTheme = viewModel::setThemeMode,
+                            onSetLockEndSound = viewModel::setLockEndSoundEnabled,
+                            onSetLockEndVibration = viewModel::setLockEndVibrationEnabled,
+                            onSetCustomWallpaper = viewModel::setCustomWallpaper,
+                            onSetWallpaperDimAlpha = viewModel::setWallpaperDimAlpha,
+                            onSetCustomPinnedQuote = viewModel::setCustomPinnedQuote,
+                            onSetShowLockScreenTodos = viewModel::setShowLockScreenTodos,
                             onOpenWhitelist = { showWhitelistSheet = true },
                             onOpenPermissions = { showPermissions = true },
                             onExportBackup = viewModel::exportBackupToUri,
@@ -331,6 +411,18 @@ class MainActivity : ComponentActivity() {
                                         onAddSubject = viewModel::addCustomSubject,
                                         onUpdateSubject = viewModel::updateSubject,
                                         onDeleteSubject = viewModel::deleteSubject,
+                                        onStartPomodoro = { subjectId, workSec, breakSec, rounds, strictness ->
+                                            viewModel.startPomodoro(
+                                                subjectId = subjectId,
+                                                workDurationSec = workSec,
+                                                breakDurationSec = breakSec,
+                                                totalRounds = rounds,
+                                                strictness = strictness,
+                                                enableDnd = settings.autoDndQuickLock
+                                            )
+                                        },
+                                        onStartNextPomodoroNow = viewModel::startNextPomodoroRoundNow,
+                                        onStopPomodoro = viewModel::stopPomodoro,
                                         onStartLock = { subjectId, durationSeconds, strictness ->
                                             val sub = subjects.firstOrNull { it.id == subjectId }
                                             val label = if (isBangla) {
@@ -407,6 +499,24 @@ class MainActivity : ComponentActivity() {
                         isBangla = isBangla,
                         onSave = viewModel::updateWhitelistedPackages,
                         onDismiss = { showWhitelistSheet = false }
+                    )
+                }
+
+                val isCurrentlyLocked = (activeLock.isLocked && activeLock.endAtMs > System.currentTimeMillis()) ||
+                    DeviceLockStateStore.read(context).isLocked
+                val shouldShowWhatsNew = settings.onboardingSeen &&
+                    settings.lastSeenVersionCode < BuildConfig.VERSION_CODE &&
+                    !isCurrentlyLocked &&
+                    !launchedFromWidget &&
+                    pendingWidgetMinutes <= 0 &&
+                    !pendingWidgetPomodoro &&
+                    !showPermissions &&
+                    !showSettings &&
+                    pendingLockRequest == null
+
+                if (shouldShowWhatsNew) {
+                    WhatsNewDialog(
+                        onDismiss = { viewModel.markWhatsNewSeen() }
                     )
                 }
 

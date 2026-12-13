@@ -272,6 +272,11 @@ class FocusRepository(
             put("defaultStrictness", settings.defaultStrictness.name)
             put("autoDndQuickLock", settings.autoDndQuickLock)
             put("whitelistedPackages", JSONArray(settings.whitelistedPackages.toList()))
+            put("lockEndSoundEnabled", settings.lockEndSoundEnabled)
+            put("lockEndVibrationEnabled", settings.lockEndVibrationEnabled)
+            put("wallpaperDimAlpha", settings.wallpaperDimAlpha.toDouble())
+            put("customPinnedQuote", settings.customPinnedQuote)
+            put("showLockScreenTodos", settings.showLockScreenTodos)
         }
         root.put("settings", settingsObj)
 
@@ -344,7 +349,12 @@ class FocusRepository(
                         themeMode = ThemeMode.entries.find { it.name == s.optString("themeMode") } ?: current.themeMode,
                         defaultStrictness = StrictnessLevel.entries.find { it.name == s.optString("defaultStrictness") } ?: current.defaultStrictness,
                         autoDndQuickLock = s.optBoolean("autoDndQuickLock", current.autoDndQuickLock),
-                        whitelistedPackages = wlSet
+                        whitelistedPackages = wlSet,
+                        lockEndSoundEnabled = s.optBoolean("lockEndSoundEnabled", current.lockEndSoundEnabled),
+                        lockEndVibrationEnabled = s.optBoolean("lockEndVibrationEnabled", current.lockEndVibrationEnabled),
+                        wallpaperDimAlpha = s.optDouble("wallpaperDimAlpha", current.wallpaperDimAlpha.toDouble()).toFloat().coerceIn(0.25f, 0.85f),
+                        customPinnedQuote = s.optString("customPinnedQuote", current.customPinnedQuote).take(150),
+                        showLockScreenTodos = s.optBoolean("showLockScreenTodos", current.showLockScreenTodos)
                     )
                 }
             }

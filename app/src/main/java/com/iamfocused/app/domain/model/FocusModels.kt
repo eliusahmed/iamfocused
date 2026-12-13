@@ -40,6 +40,24 @@ enum class AppLanguage(val code: String, val displayName: String) {
     BANGLA("bn", "বাংলা")
 }
 
+enum class PomodoroPhase {
+    WORK,
+    BREAK
+}
+
+data class PomodoroState(
+    val isPomodoroActive: Boolean = false,
+    val totalRounds: Int = 4,
+    val currentRound: Int = 1,
+    val workDurationSec: Long = 1500L,
+    val breakDurationSec: Long = 300L,
+    val phase: PomodoroPhase = PomodoroPhase.WORK,
+    val breakEndEpochMs: Long = 0L,
+    val subjectId: Long = 1L,
+    val strictness: StrictnessLevel = StrictnessLevel.STANDARD,
+    val autoDnd: Boolean = true
+)
+
 data class ActiveLockState(
     val isLocked: Boolean = false,
     val sessionId: Long = 0L,
@@ -62,7 +80,14 @@ data class UserSettings(
     val defaultStrictness: StrictnessLevel = StrictnessLevel.STANDARD,
     val autoDndQuickLock: Boolean = true,
     val onboardingSeen: Boolean = false,
-    val whitelistedPackages: Set<String> = emptySet()
+    val whitelistedPackages: Set<String> = emptySet(),
+    val lockEndSoundEnabled: Boolean = true,
+    val lockEndVibrationEnabled: Boolean = true,
+    val hasCustomWallpaper: Boolean = false,
+    val wallpaperDimAlpha: Float = 0.55f,
+    val customPinnedQuote: String = "",
+    val showLockScreenTodos: Boolean = true,
+    val lastSeenVersionCode: Int = 0
 )
 
 data class InstalledAppInfo(
