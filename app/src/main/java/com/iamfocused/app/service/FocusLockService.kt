@@ -277,7 +277,7 @@ class FocusLockService : Service() {
                 val dpState = DeviceLockStateStore.read(this)
                 activeStrictness = dpState.strictness
                 activeSubjectLabel = dpState.subjectNameEn
-                val remMs = (dpState.endAtMs - System.currentTimeMillis()).coerceAtLeast(1_000L)
+                val remMs = DeviceLockStateStore.readRemainingMs(this).coerceAtLeast(1_000L)
                 promoteToForeground(remMs, dpState.subjectNameEn)
                 resumeExistingLock()
             }
@@ -335,7 +335,12 @@ class FocusLockService : Service() {
         val repo = (application as FocusedApp).container.repository
         serviceScope.launch {
             val active = repo.getActiveLock()
-            val remaining = active.endAtMs - System.currentTimeMillis()
+            val dpRemaining = DeviceLockStateStore.readRemainingMs(this@FocusLockService)
+            val remaining = if (DeviceLockStateStore.read(this@FocusLockService).isLocked) {
+                dpRemaining
+            } else {
+                active.endAtMs - System.currentTimeMillis()
+            }
             if (!active.isLocked || remaining <= 0L) {
                 stopLockSession(completedNaturally = true)
                 return@launch

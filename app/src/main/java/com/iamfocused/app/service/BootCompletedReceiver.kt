@@ -25,10 +25,10 @@ class BootCompletedReceiver : BroadcastReceiver() {
             return
         }
 
-        // Direct-Boot safe check using Device-Protected Storage
+        // Direct-Boot safe check using Device-Protected Storage + boot-count monotonic reconciliation
         val dpState = DeviceLockStateStore.read(context)
-        val now = System.currentTimeMillis()
-        val hasActiveLock = dpState.isLocked && dpState.endAtMs > now
+        val remainingDpMs = DeviceLockStateStore.reconcileAfterBoot(context)
+        val hasActiveLock = dpState.isLocked && remainingDpMs > 0L
 
         if (hasActiveLock) {
             LockWatchdogScheduler.scheduleNext(context, delayMs = 1_500L)

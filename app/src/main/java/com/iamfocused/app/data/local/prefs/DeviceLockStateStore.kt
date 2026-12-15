@@ -3,6 +3,8 @@ package com.iamfocused.app.data.local.prefs
 import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
 import com.iamfocused.app.domain.model.ActiveLockState
 import com.iamfocused.app.domain.model.PomodoroPhase
 import com.iamfocused.app.domain.model.PomodoroState
@@ -41,6 +43,8 @@ object DeviceLockStateStore {
     private const val KEY_LOCK_END_VIBRATION = "lock_end_vibration_enabled"
     private const val KEY_SHOW_LOCK_TODOS = "show_lock_screen_todos"
     private const val KEY_LAST_COMPLETED_END_MS = "last_completed_session_end_ms"
+    private const val KEY_END_ELAPSED_MS = "end_elapsed_ms"
+    private const val KEY_BOOT_COUNT = "lock_boot_count"
     private const val KEY_POMO_ACTIVE = "pomo_active"
     private const val KEY_POMO_TOTAL_ROUNDS = "pomo_total_rounds"
     private const val KEY_POMO_CURRENT_ROUND = "pomo_current_round"
@@ -57,7 +61,18 @@ object DeviceLockStateStore {
             .createDeviceProtectedStorageContext()
             .getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
 
+    private fun readBootCount(context: Context): Int =
+        runCatching {
+            Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+        }.getOrDefault(-1)
+
     fun save(context: Context, state: ActiveLockState) {
+        val remainingMs = (state.endAtMs - System.currentTimeMillis()).coerceAtLeast(0L)
+        val endElapsedMs = if (state.isLocked && remainingMs > 0L) {
+            SystemClock.elapsedRealtime() + remainingMs
+        } else {
+            0L
+        }
         prefs(context).edit()
             .putBoolean(KEY_IS_LOCKED, state.isLocked)
             .putLong(KEY_SESSION_ID, state.sessionId)
@@ -66,6 +81,8 @@ object DeviceLockStateStore {
             .putString(KEY_SUBJECT_BN, state.subjectNameBn)
             .putLong(KEY_STARTED_AT, state.startedAtMs)
             .putLong(KEY_END_AT, state.endAtMs)
+            .putLong(KEY_END_ELAPSED_MS, endElapsedMs)
+            .putInt(KEY_BOOT_COUNT, readBootCount(context))
             .putString(KEY_STRICTNESS, state.strictness.name)
             .putInt(KEY_PREV_DND, state.previousDndFilter)
             .commit()
@@ -75,7 +92,42 @@ object DeviceLockStateStore {
         prefs(context).edit()
             .putBoolean(KEY_IS_LOCKED, false)
             .putLong(KEY_END_AT, 0L)
+            .putLong(KEY_END_ELAPSED_MS, 0L)
+            .putInt(KEY_BOOT_COUNT, -1)
             .commit()
+    }
+
+    fun readRemainingMs(context: Context): Long {
+        val p = prefs(context)
+        if (!p.getBoolean(KEY_IS_LOCKED, false)) return 0L
+        val storedBoot = p.getInt(KEY_BOOT_COUNT, -1)
+        val storedEndElapsed = p.getLong(KEY_END_ELAPSED_MS, 0L)
+        val currentBoot = readBootCount(context)
+        if (storedBoot >= 0 && currentBoot == storedBoot && storedEndElapsed > 0L) {
+            return (storedEndElapsed - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        }
+        val endAtMs = p.getLong(KEY_END_AT, 0L)
+        return (endAtMs - System.currentTimeMillis()).coerceAtLeast(0L)
+    }
+
+    fun reconcileAfterBoot(context: Context): Long {
+        val p = prefs(context)
+        if (!p.getBoolean(KEY_IS_LOCKED, false)) return 0L
+        val currentBoot = readBootCount(context)
+        val storedBoot = p.getInt(KEY_BOOT_COUNT, -1)
+        val remaining = if (storedBoot >= 0 && currentBoot == storedBoot) {
+            readRemainingMs(context)
+        } else {
+            val endAtMs = p.getLong(KEY_END_AT, 0L)
+            (endAtMs - System.currentTimeMillis()).coerceAtLeast(0L)
+        }
+        if (remaining > 0L) {
+            p.edit()
+                .putInt(KEY_BOOT_COUNT, currentBoot)
+                .putLong(KEY_END_ELAPSED_MS, SystemClock.elapsedRealtime() + remaining)
+                .commit()
+        }
+        return remaining
     }
 
     fun read(context: Context): ActiveLockState {

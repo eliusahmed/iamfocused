@@ -10,6 +10,7 @@ import android.content.IntentFilter
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
@@ -160,6 +161,20 @@ class LockOverlayActivity : ComponentActivity() {
         if (hasWindowFocus() && isActivityStarted && isForegroundVisible && isLockSessionActive && !isFinishing) {
             hasSettledFocus = true
             FocusLockService.notifyOverlayVisible(this)
+        }
+    }
+    private val focusLostCheckRunnable = Runnable {
+        if (!hasWindowFocus() &&
+            isLockSessionActive &&
+            !isInternalDialogOpen &&
+            !isExternalSwitchAllowed() &&
+            !isCallAudioActive() &&
+            !isFinishing
+        ) {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            if (pm.isInteractive) {
+                FocusLockService.reassertLock(this, showWindowShield = true)
+            }
         }
     }
 
@@ -411,12 +426,49 @@ ContextCompat.registerReceiver(
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
+            mainHandler.removeCallbacks(focusLostCheckRunnable)
             applyImmersiveLockBars()
             scheduleSettledFocusNotification()
         } else {
             hasSettledFocus = false
             cancelPendingFocusHandlers()
+            if (isLockSessionActive && !isInternalDialogOpen && !isExternalSwitchAllowed() && !isFinishing) {
+                mainHandler.postDelayed(focusLostCheckRunnable, 250L)
+            }
         }
+    }
+
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        if (isInMultiWindowMode && isLockSessionActive && !isFinishing) {
+            reassertFullScreenOverlay()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (isInPictureInPictureMode && isLockSessionActive && !isFinishing) {
+            reassertFullScreenOverlay()
+        }
+    }
+
+    private fun reassertFullScreenOverlay() {
+        val intent = Intent(this, LockOverlayActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            )
+        }
+        val balOptions = buildBalActivityOptionsBundle()
+        runCatching {
+            if (balOptions != null) {
+                startActivity(intent, balOptions)
+            } else {
+                startActivity(intent)
+            }
+        }
+        FocusLockService.reassertLock(this, showWindowShield = true)
     }
 
     override fun onUserLeaveHint() {
@@ -605,6 +657,7 @@ profiles.forEach { userHandle ->
 
     private fun cancelPendingFocusHandlers() {
         mainHandler.removeCallbacks(settledFocusNotifyRunnable)
+        mainHandler.removeCallbacks(focusLostCheckRunnable)
     }
 
     private fun returnToMainApp() {

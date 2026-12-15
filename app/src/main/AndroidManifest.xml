@@ -54,10 +54,15 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleInstance"
+            android:resizeableActivity="false"
             android:screenOrientation="portrait"
             android:showOnLockScreen="true"
             android:showWhenLocked="true"
-            android:theme="@style/Theme.IAmFocused.Lock" />
+            android:theme="@style/Theme.IAmFocused.Lock">
+            <property
+                android:name="android.window.PROPERTY_COMPAT_ALLOW_RESIZEABLE_ACTIVITY_OVERRIDES"
+                android:value="false" />
+        </activity>
 
         <!-- Active Focus Session Foreground Service -->
         <service

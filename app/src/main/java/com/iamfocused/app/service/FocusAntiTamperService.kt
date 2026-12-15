@@ -12,8 +12,10 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import androidx.core.content.ContextCompat
 import com.iamfocused.app.data.local.prefs.DeviceLockStateStore
+import com.iamfocused.app.domain.model.StrictnessLevel
 import com.iamfocused.app.ui.lockscreen.LockOverlayActivity
 import java.util.Locale
 
@@ -32,13 +34,18 @@ class FocusAntiTamperService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         // Fast-exit (< 1 ms) with zero node traversal when no focus lock is active
         val lockState = DeviceLockStateStore.read(this)
-        val nowMs = System.currentTimeMillis()
-        if (!lockState.isLocked || lockState.endAtMs <= nowMs) {
+        val remainingMs = DeviceLockStateStore.readRemainingMs(this)
+        if (!lockState.isLocked || remainingMs <= 0L) {
             return
         }
 
         if (!FocusLockService.isRunning) {
             ensureFocusLockServiceRunning(this)
+        }
+
+        if (hasDisallowedApplicationWindow(lockState.strictness)) {
+            triggerTamperBlock(isSystemUi = false, goHomeFirst = true)
+            return
         }
 
         val pkg = event?.packageName?.toString()?.lowercase(Locale.US) ?: return
@@ -74,10 +81,45 @@ class FocusAntiTamperService : AccessibilityService() {
         if (SETTINGS_OR_OEM_PACKAGES.contains(pkg)) {
             val isDeviceAdminScreen = className.contains("deviceadmin") && referencesOurApp
             val hasTamperControl = TAMPER_KEYWORDS.any { combined.contains(it) }
-            if (isDeviceAdminScreen || (referencesOurApp && hasTamperControl)) {
+            val isDateTimeScreen = DATE_TIME_KEYWORDS.any { combined.contains(it) }
+            if (isDeviceAdminScreen || isDateTimeScreen || (referencesOurApp && hasTamperControl)) {
                 triggerTamperBlock(isSystemUi = false)
             }
         }
+    }
+
+    private fun hasDisallowedApplicationWindow(strictness: StrictnessLevel): Boolean {
+        val activeWindows = runCatching { windows }.getOrNull() ?: return false
+        val whitelist = DeviceLockStateStore.readWhitelist(this)
+        for (window in activeWindows) {
+            if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            val winRoot = runCatching { window.root }.getOrNull() ?: continue
+            val winPkg = try {
+                winRoot.packageName?.toString()
+            } finally {
+                @Suppress("DEPRECATION")
+                runCatching { winRoot.recycle() }
+            }
+            if (winPkg.isNullOrBlank() || winPkg == packageName) continue
+            if (isAllowedExternalWindow(winPkg, whitelist, strictness)) continue
+            return true
+        }
+        return false
+    }
+
+    private fun isAllowedExternalWindow(
+        pkg: String,
+        whitelist: Set<String>,
+        strictness: StrictnessLevel
+    ): Boolean {
+        if (strictness == StrictnessLevel.LOCKDOWN) return false
+        if (whitelist.contains(pkg)) return true
+        if (pkg == GEMINI_HOST_PACKAGE && whitelist.contains(GEMINI_BARD_PACKAGE)) return true
+        val pkgLower = pkg.lowercase(Locale.US)
+        return pkg == "com.samsung.android.biometrics.app.setting" ||
+            pkg == "com.samsung.android.da.daagent" ||
+            pkgLower.contains("applock") ||
+            pkgLower.contains("biometric")
     }
 
     override fun onInterrupt() {
@@ -116,7 +158,7 @@ class FocusAntiTamperService : AccessibilityService() {
         }
     }
 
-    private fun triggerTamperBlock(isSystemUi: Boolean) {
+    private fun triggerTamperBlock(isSystemUi: Boolean, goHomeFirst: Boolean = false) {
         val elapsed = SystemClock.elapsedRealtime()
         if (elapsed - lastActionElapsedMs < ACTION_COOLDOWN_MS) return
         lastActionElapsedMs = elapsed
@@ -127,6 +169,8 @@ class FocusAntiTamperService : AccessibilityService() {
             } else {
                 performGlobalAction(GLOBAL_ACTION_BACK)
             }
+        } else if (goHomeFirst) {
+            performGlobalAction(GLOBAL_ACTION_HOME)
         } else {
             performGlobalAction(GLOBAL_ACTION_BACK)
             performGlobalAction(GLOBAL_ACTION_HOME)
@@ -200,6 +244,17 @@ class FocusAntiTamperService : AccessibilityService() {
             "আনইনস্টল",
             "নিষ্ক্রিয়",
             "নিষ্ক্রিয়"
+        )
+
+        private const val GEMINI_BARD_PACKAGE = "com.google.android.apps.bard"
+        private const val GEMINI_HOST_PACKAGE = "com.google.android.googlequicksearchbox"
+
+        private val DATE_TIME_KEYWORDS = listOf(
+            "date & time",
+            "set time",
+            "automatic date",
+            "তারিখ ও সময়",
+            "তারিখ ও সময়"
         )
 
         private val SYSTEMUI_ACTIVE_APPS_KEYWORDS = listOf(
