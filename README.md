@@ -41,8 +41,8 @@
 
 ### Focus & Study Engine
 - **3 Strictness Tiers:** Choose **Standard** *(3-step reflection unlock)*, **Strict** *(no early unlock; calls & allowed study apps stay accessible)*, or **Lockdown** *(maximum focus; blocks all external apps and calls)*.
-- **Recurring Daily Schedules:** Create study time slots with fast **alarm-style Start/End time pickers**, duration preview, compact single-row repeat days, and automatic DND activation.
-- **Subjects, Goals & Analytics:** Comes with 10 editable/archivable starter subjects, custom subject colors, daily focus goals (up to 24h), study streaks, subject breakdowns, and a live target exam countdown.
+- **Recurring Daily Schedules:** Create study time slots with fast **alarm-style Start/End time pickers**, duration preview, compact single-row repeat days, automatic DND activation, and a `"Scheduled"` badge on slot-triggered lock screens.
+- **Subjects, Goals & Interactive Calendar Analytics:** Comes with 10 editable/archivable starter subjects, custom subject colors, daily focus goals (up to 24h), study streaks, subject breakdowns, sub-minute (`<1m`) session formatting, and an **Overview | Calendar** view with monthly indicators, per-day session/schedule details, and 1-tap navigation from the Focus dashboard's upcoming-slot pill.
 
 ### Pomodoro & Lock Screen Studio
 - **Auto-Rollover Pomodoro Cycles:** Built-in `25/5` and `50/10` cycles with round counters, ongoing break status notifications, and 30-second break-ending warnings.
@@ -54,7 +54,8 @@
 ### Smart Whitelist & Multi-Layer Anti-Tamper
 - **Allowed Study Apps (Primary & Dual/Work Profiles):** Whitelist PDF readers, ChatGPT, Gemini, Live MCQ, dictionaries, or cloned/dual apps with API 34+ Background Activity Launch support, OEM App Lock grace, and instant re-lock when you exit.
 - **Optional Uninstall Protection (Device Admin):** Opt-in toggle in *Focus & Lock Controls* and *Permissions & Battery Guide* to prevent accidental uninstallation while locked (can be toggled off anytime).
-- **Optional Anti-Tamper Guard (Scoped Accessibility):** Strictly opt-in, package-filtered `AccessibilityService` (`com.android.settings`, `com.android.systemui`, and OEM security managers) that blocks **Force Stop**, **Quick Settings Active Apps**, and **Device Admin** deactivation during active focus locks—with zero node traversal when unlocked.
+- **Optional Anti-Tamper Guard (Scoped Accessibility):** Strictly opt-in, package-filtered `AccessibilityService` (`com.android.settings`, `com.android.systemui`, and OEM security managers) that blocks **Force Stop**, **Quick Settings Active Apps**, **Device Admin** deactivation, **Date & Time** tampering, and **split-screen / floating mini-windows** over whitelisted apps during active focus locks—with zero node traversal when unlocked.
+- **Split-Screen & Monotonic Clock Hardening:** `LockOverlayActivity` disables multi-window/PiP resizing and reasserts full-screen on focus loss, while active lock timers use monotonic `SystemClock.elapsedRealtime()` reconciled with `BOOT_COUNT` on reboot so changing system date/time cannot end a session early.
 
 ### 4×2 AMOLED Home-Screen Widget
 - Displays your target exam name, today's focus progress, remaining days (or study streak), and pinned/daily-rotating quote.

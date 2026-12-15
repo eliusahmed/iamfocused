@@ -233,6 +233,18 @@ class FocusRepository(
                 )
             }
 
+            val allDaySummaries = finished
+                .groupBy { it.dateEpochDay }
+                .mapValues { (epochDay, list) ->
+                    DayStudySummary(
+                        epochDay = epochDay,
+                        totalMinutes = list.sumOf { sessionDurationMinutes(it) },
+                        completedCount = list.count { it.status == SessionStatus.COMPLETED },
+                        endedEarlyCount = list.count { it.status != SessionStatus.COMPLETED },
+                        blockedAttempts = list.sumOf { it.blockedAttempts }
+                    )
+                }
+
             StatsSnapshot(
                 totalMinutes = allTimeStats.totalMinutes,
                 streakDays = streakDays,
@@ -244,7 +256,8 @@ class FocusRepository(
                 allTimeStats = allTimeStats,
                 weeklyTrend = weeklyTrend,
                 dailyHeatmap = dailyPoints,
-                recentSessionSummaries = recentUi
+                recentSessionSummaries = recentUi,
+                allDaySummaries = allDaySummaries
             )
         }
     }
@@ -506,6 +519,14 @@ data class RecentSessionSummary(
     val epochDay: Long
 )
 
+data class DayStudySummary(
+    val epochDay: Long,
+    val totalMinutes: Int = 0,
+    val completedCount: Int = 0,
+    val endedEarlyCount: Int = 0,
+    val blockedAttempts: Int = 0
+)
+
 data class StatsSnapshot(
     val totalMinutes: Int = 0,
     val streakDays: Int = 0,
@@ -517,6 +538,7 @@ data class StatsSnapshot(
     val allTimeStats: PeriodStats = PeriodStats(),
     val weeklyTrend: List<DailyStudyPoint> = emptyList(),
     val dailyHeatmap: List<DailyStudyPoint> = emptyList(),
-    val recentSessionSummaries: List<RecentSessionSummary> = emptyList()
+    val recentSessionSummaries: List<RecentSessionSummary> = emptyList(),
+    val allDaySummaries: Map<Long, DayStudySummary> = emptyMap()
 )
 

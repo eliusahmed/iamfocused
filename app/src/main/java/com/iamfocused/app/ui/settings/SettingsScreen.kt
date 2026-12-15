@@ -371,11 +371,14 @@ fun SettingsScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    val examMonthYear = remember(settings.examEpochDay) {
+                                        selectedDate.format(DateTimeFormatter.ofPattern("MMM yyyy"))
+                                    }
                                     Text(
                                         text = bi(
                                             isBangla,
-                                            "$daysLeft days left • Goal: ${formatDurationMinutes(settings.dailyGoalMinutes, false)}/day",
-                                            "$daysLeft দিন বাকি • লক্ষ্য: ${formatDurationMinutes(settings.dailyGoalMinutes, true)}/দিন"
+                                            "$daysLeft days left ($examMonthYear) • Goal: ${formatDurationMinutes(settings.dailyGoalMinutes, false)}/day",
+                                            "$daysLeft দিন বাকি ($examMonthYear) • লক্ষ্য: ${formatDurationMinutes(settings.dailyGoalMinutes, true)}/দিন"
                                         ),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1071,8 +1074,8 @@ fun SettingsScreen(
                                 Text(
                                     text = bi(
                                         isBangla,
-                                        "Export or restore your subjects, study schedules, goals, and session history locally.",
-                                        "আপনার বিষয়, রুটিন, লক্ষ্য ও পড়ার ইতিহাস স্থানীয়ভাবে সংরক্ষণ বা পুনরুদ্ধার করুন।"
+                                        "Export or restore your subjects, study schedules, calendar routines, goals, and session history locally.",
+                                        "আপনার বিষয়, পড়ার রুটিন ও ক্যালেন্ডার শিডিউল, লক্ষ্য ও পড়ার ইতিহাস স্থানীয়ভাবে সংরক্ষণ বা পুনরুদ্ধার করুন।"
                                     ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant

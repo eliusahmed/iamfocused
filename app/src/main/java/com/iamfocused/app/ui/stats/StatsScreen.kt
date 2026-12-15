@@ -1,5 +1,6 @@
 package com.iamfocused.app.ui.stats
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,15 +24,22 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,16 +58,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.iamfocused.app.data.local.db.TimeSlotEntity
+import com.iamfocused.app.data.repository.DayStudySummary
 import com.iamfocused.app.data.repository.StatsSnapshot
 import com.iamfocused.app.domain.model.AppLanguage
+import com.iamfocused.app.domain.model.DayBitmask
 import com.iamfocused.app.domain.model.UserSettings
 import com.iamfocused.app.ui.components.GlassCard
 import com.iamfocused.app.ui.components.appFilterChipBorder
 import com.iamfocused.app.ui.components.appFilterChipColors
 import com.iamfocused.app.ui.components.bi
 import com.iamfocused.app.ui.components.formatDurationMinutes
+import com.iamfocused.app.ui.components.formatTimeOfDay
 import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
@@ -72,13 +85,25 @@ private enum class StatsRange(val labelEn: String, val labelBn: String) {
     ALL("All Time", "সর্বমোট")
 }
 
+private enum class StatsViewMode(val labelEn: String, val labelBn: String) {
+    OVERVIEW("Overview", "ওভারভিউ"),
+    CALENDAR("Calendar", "ক্যালেন্ডার")
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StatsScreen(
     settings: UserSettings,
-    stats: StatsSnapshot
+    stats: StatsSnapshot,
+    slots: List<TimeSlotEntity> = emptyList(),
+    initialViewCalendar: Boolean = false,
+    onOpenFocus: () -> Unit = {},
+    onOpenSchedule: () -> Unit = {}
 ) {
     val isBangla = settings.language == AppLanguage.BANGLA
+    var viewMode by remember(initialViewCalendar) {
+        mutableStateOf(if (initialViewCalendar) StatsViewMode.CALENDAR else StatsViewMode.OVERVIEW)
+    }
     var selectedRange by remember { mutableStateOf(StatsRange.WEEK) }
 
     val period = when (selectedRange) {
@@ -132,6 +157,53 @@ fun StatsScreen(
             )
         }
 
+        // Analytics Mode Switcher (Overview | Calendar)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            StatsViewMode.entries.forEach { mode ->
+                val isSel = viewMode == mode
+                FilterChip(
+                    selected = isSel,
+                    onClick = { viewMode = mode },
+                    colors = appFilterChipColors(),
+                    border = appFilterChipBorder(selected = isSel),
+                    modifier = Modifier.weight(1f),
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (mode == StatsViewMode.OVERVIEW) {
+                                Icons.Rounded.BarChart
+                            } else {
+                                Icons.Rounded.CalendarMonth
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = if (isBangla) mode.labelBn else mode.labelEn,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+            }
+        }
+
+        if (viewMode == StatsViewMode.CALENDAR) {
+            StatsCalendarSection(
+                isBangla = isBangla,
+                daySummaries = stats.allDaySummaries,
+                slots = slots,
+                onOpenFocus = onOpenFocus,
+                onOpenSchedule = onOpenSchedule
+            )
+            Spacer(Modifier.height(12.dp))
+            return@Column
+        }
+
         // Timeframe Switcher
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -161,14 +233,19 @@ fun StatsScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            val avgText = if (period.sessionCount > 0 && avgSessionMins == 0) {
+                bi(isBangla, "<1m", "<১মি")
+            } else {
+                formatDurationMinutes(avgSessionMins, isBangla)
+            }
             KpiCard(
                 icon = Icons.Rounded.Schedule,
                 label = bi(isBangla, "Focus Time", "মোট পড়া"),
                 value = formatDurationMinutes(period.totalMinutes, isBangla),
                 sublabel = bi(
                     isBangla,
-                    "Avg ${formatDurationMinutes(avgSessionMins, false)} / session",
-                    "গড় ${formatDurationMinutes(avgSessionMins, true)} / সেশন"
+                    "Avg $avgText / session",
+                    "গড় $avgText / সেশন"
                 ),
                 accentTint = Color(0xFF2DD4BF),
                 modifier = Modifier.weight(1f)
@@ -600,7 +677,11 @@ fun StatsScreen(
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(
-                                    text = formatDurationMinutes(s.durationMinutes, isBangla),
+                                    text = if (s.durationMinutes == 0) {
+                                        bi(isBangla, "<1m", "<১মি")
+                                    } else {
+                                        formatDurationMinutes(s.durationMinutes, isBangla)
+                                    },
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -691,5 +772,326 @@ private fun formatCompactBarValue(minutes: Int, isBangla: Boolean): String {
         if (isBangla) "${minutes / 60}ঘ" else "${minutes / 60}h"
     } else {
         if (isBangla) "${minutes}মি" else "${minutes}m"
+    }
+}
+
+@Composable
+private fun StatsCalendarSection(
+    isBangla: Boolean,
+    daySummaries: Map<Long, DayStudySummary>,
+    slots: List<TimeSlotEntity>,
+    onOpenFocus: () -> Unit,
+    onOpenSchedule: () -> Unit
+) {
+    val today = remember { LocalDate.now() }
+    var visibleMonth by remember { mutableStateOf(YearMonth.from(today)) }
+    var selectedDate by remember { mutableStateOf(today) }
+
+    val locale = remember(isBangla) { if (isBangla) Locale("bn") else Locale.ENGLISH }
+    val monthTitle = remember(visibleMonth, isBangla) {
+        val monthName = visibleMonth.month.getDisplayName(TextStyle.FULL, locale)
+        "$monthName ${visibleMonth.year}"
+    }
+    val weekdayHeaders = remember(isBangla) {
+        if (isBangla) listOf("সো", "ম", "বু", "বৃ", "শু", "শ", "র")
+        else listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    }
+    val selectedDateFormatter = remember(locale) {
+        DateTimeFormatter.ofPattern("EEE, dd MMM yyyy", locale)
+    }
+
+    val firstOfMonth = visibleMonth.atDay(1)
+    val leadingEmptyCells = firstOfMonth.dayOfWeek.value - 1
+    val daysInMonth = visibleMonth.lengthOfMonth()
+    val totalCells = ((leadingEmptyCells + daysInMonth + 6) / 7) * 7
+
+    GlassCard(shape = RoundedCornerShape(18.dp), accentTint = Color(0xFF2DD4BF)) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { visibleMonth = visibleMonth.minusMonths(1) }) {
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronLeft,
+                        contentDescription = bi(isBangla, "Previous month", "আগের মাস")
+                    )
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = monthTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (visibleMonth != YearMonth.from(today) || selectedDate != today) {
+                        Text(
+                            text = bi(isBangla, "Jump to Today", "আজকে যান"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable {
+                                visibleMonth = YearMonth.from(today)
+                                selectedDate = today
+                            }
+                        )
+                    }
+                }
+                IconButton(onClick = { visibleMonth = visibleMonth.plusMonths(1) }) {
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = bi(isBangla, "Next month", "পরের মাস")
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                weekdayHeaders.forEach { dayName ->
+                    Text(
+                        text = dayName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            for (rowStart in 0 until totalCells step 7) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    for (col in 0 until 7) {
+                        val cellIndex = rowStart + col
+                        val dayNumber = cellIndex - leadingEmptyCells + 1
+                        if (dayNumber !in 1..daysInMonth) {
+                            Spacer(modifier = Modifier.weight(1f).height(42.dp))
+                        } else {
+                            val date = visibleMonth.atDay(dayNumber)
+                            val epoch = date.toEpochDay()
+                            val summary = daySummaries[epoch]
+                            val hasLogs = (summary?.totalMinutes ?: 0) > 0
+                            val hasSlots = slots.any {
+                                it.isEnabled && DayBitmask.contains(it.daysBitmask, date.dayOfWeek)
+                            }
+                            val isSelected = date == selectedDate
+                            val isToday = date == today
+
+                            Surface(
+                                onClick = { selectedDate = date },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                color = when {
+                                    isSelected -> MaterialTheme.colorScheme.primaryContainer
+                                    isToday -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                    else -> Color.Transparent
+                                },
+                                border = when {
+                                    isSelected -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                                    isToday -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                                    else -> null
+                                }
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = dayNumber.toString(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                    if (hasLogs || hasSlots) {
+                                        Spacer(Modifier.height(2.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(5.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (hasLogs) Color(0xFF10B981) else Color(0xFF818CF8)
+                                                )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val selectedSummary = daySummaries[selectedDate.toEpochDay()]
+    val dayMinutes = selectedSummary?.totalMinutes ?: 0
+    val matchingSlots = remember(slots, selectedDate) {
+        slots.filter { it.isEnabled && DayBitmask.contains(it.daysBitmask, selectedDate.dayOfWeek) }
+    }
+
+    GlassCard(shape = RoundedCornerShape(18.dp), accentTint = Color(0xFF38BDF8), highlighted = true) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = selectedDate.format(selectedDateFormatter),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Text(
+                        text = formatDurationMinutes(dayMinutes, isBangla),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                DayStatPill(
+                    label = bi(isBangla, "Completed", "সম্পন্ন"),
+                    value = (selectedSummary?.completedCount ?: 0).toString(),
+                    tint = Color(0xFF10B981),
+                    modifier = Modifier.weight(1f)
+                )
+                DayStatPill(
+                    label = bi(isBangla, "Ended Early", "আগে বন্ধ"),
+                    value = (selectedSummary?.endedEarlyCount ?: 0).toString(),
+                    tint = Color(0xFFF59E0B),
+                    modifier = Modifier.weight(1f)
+                )
+                DayStatPill(
+                    label = bi(isBangla, "Blocked", "বাধা"),
+                    value = (selectedSummary?.blockedAttempts ?: 0).toString(),
+                    tint = Color(0xFFF43F5E),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+
+            Text(
+                text = bi(isBangla, "Scheduled Study Slots", "নির্ধারিত পড়ার স্লট"),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            if (matchingSlots.isEmpty()) {
+                Text(
+                    text = bi(
+                        isBangla,
+                        "No active schedule slots for this weekday.",
+                        "এই দিনের জন্য কোনো সক্রিয় রুটিন স্লট নেই।"
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    matchingSlots.forEach { slot ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = slot.label.ifBlank { bi(isBangla, "Study Slot", "পড়ার স্লট") },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "${formatTimeOfDay(slot.startMinutes)} – ${formatTimeOfDay(slot.endMinutes)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onOpenSchedule,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(bi(isBangla, "Manage Slots", "রুটিন দেখুন"), maxLines = 1)
+                }
+                Button(
+                    onClick = onOpenFocus,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(bi(isBangla, "Start Focus", "ফোকাস শুরু"), maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayStatPill(
+    label: String,
+    value: String,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = tint.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.28f))
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = tint
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }

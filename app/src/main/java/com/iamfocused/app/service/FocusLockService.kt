@@ -306,6 +306,7 @@ class FocusLockService : Service() {
                 strictness = strictness,
                 previousDndFilter = prevDnd
             )
+            DeviceLockStateStore.saveScheduledSlotFlag(this@FocusLockService, slotId != null && slotId > 0L)
             val remainingMs = (state.endAtMs - System.currentTimeMillis()).coerceAtLeast(0L)
             activeEndAtMs = state.endAtMs
             activeEndElapsedMs = SystemClock.elapsedRealtime() + remainingMs

@@ -78,8 +78,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.iamfocused.app.data.local.db.SubjectEntity
+import com.iamfocused.app.data.local.db.TimeSlotEntity
 import com.iamfocused.app.data.local.prefs.DeviceLockStateStore
 import com.iamfocused.app.domain.model.AppLanguage
+import com.iamfocused.app.domain.model.DayBitmask
 import com.iamfocused.app.domain.model.PomodoroPhase
 import com.iamfocused.app.domain.model.PomodoroState
 import com.iamfocused.app.domain.model.StrictnessLevel
@@ -91,8 +93,12 @@ import com.iamfocused.app.ui.components.appFilterChipColors
 import com.iamfocused.app.ui.components.bi
 import com.iamfocused.app.ui.components.formatDurationMinutes
 import com.iamfocused.app.ui.components.formatDurationSeconds
+import com.iamfocused.app.ui.components.formatTimeOfDay
 import com.iamfocused.app.util.PermissionStatus
 import kotlinx.coroutines.delay
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -121,10 +127,12 @@ private val SUBJECT_COLOR_SWATCHES = listOf(
 fun FocusScreen(
     settings: UserSettings,
     subjects: List<SubjectEntity>,
+    slots: List<TimeSlotEntity> = emptyList(),
     todayMinutes: Int,
     streakDays: Int,
     permissionStatus: PermissionStatus,
     onOpenStats: () -> Unit,
+    onOpenCalendar: () -> Unit = onOpenStats,
     onOpenPermissions: () -> Unit,
     onOpenWhitelist: () -> Unit,
     onAddSubject: (String, String, Long) -> Unit,
@@ -308,6 +316,55 @@ fun FocusScreen(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold
                         )
+                    }
+                    val upcomingPillText = remember(slots, subjects, settings.examTitle, settings.examEpochDay, isBangla) {
+                        val nowDate = LocalDate.now()
+                        val nowTime = LocalTime.now()
+                        val nowMin = (nowTime.hour * 60) + nowTime.minute
+                        val nextSlot = slots
+                            .filter { it.isEnabled && DayBitmask.contains(it.daysBitmask, nowDate.dayOfWeek) && it.startMinutes > nowMin }
+                            .minByOrNull { it.startMinutes }
+                        if (nextSlot != null) {
+                            val sub = subjects.firstOrNull { it.id == nextSlot.subjectId }
+                            val subLabel = if (isBangla) {
+                                sub?.nameBn ?: nextSlot.label.ifBlank { "পড়া" }
+                            } else {
+                                sub?.nameEn ?: nextSlot.label.ifBlank { "Study" }
+                            }
+                            bi(
+                                isBangla,
+                                "Next slot: ${formatTimeOfDay(nextSlot.startMinutes)} • $subLabel",
+                                "পরবর্তী স্লট: ${formatTimeOfDay(nextSlot.startMinutes)} • $subLabel"
+                            )
+                        } else if (settings.examTitle.isNotBlank()) {
+                            val daysLeft = ChronoUnit.DAYS.between(
+                                nowDate,
+                                LocalDate.ofEpochDay(settings.examEpochDay)
+                            ).coerceAtLeast(0L)
+                            bi(
+                                isBangla,
+                                "${settings.examTitle} • ${daysLeft}d left",
+                                "${settings.examTitle} • $daysLeft দিন বাকি"
+                            )
+                        } else {
+                            null
+                        }
+                    }
+                    if (upcomingPillText != null) {
+                        Surface(
+                            onClick = onOpenCalendar,
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                        ) {
+                            Text(
+                                text = upcomingPillText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
 

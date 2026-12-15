@@ -45,6 +45,7 @@ object DeviceLockStateStore {
     private const val KEY_LAST_COMPLETED_END_MS = "last_completed_session_end_ms"
     private const val KEY_END_ELAPSED_MS = "end_elapsed_ms"
     private const val KEY_BOOT_COUNT = "lock_boot_count"
+    private const val KEY_IS_SCHEDULED_SLOT = "active_is_scheduled_slot"
     private const val KEY_POMO_ACTIVE = "pomo_active"
     private const val KEY_POMO_TOTAL_ROUNDS = "pomo_total_rounds"
     private const val KEY_POMO_CURRENT_ROUND = "pomo_current_round"
@@ -88,12 +89,22 @@ object DeviceLockStateStore {
             .commit()
     }
 
+    fun saveScheduledSlotFlag(context: Context, isScheduled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_IS_SCHEDULED_SLOT, isScheduled)
+            .commit()
+    }
+
+    fun isScheduledSlotLock(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_IS_SCHEDULED_SLOT, false)
+
     fun clear(context: Context) {
         prefs(context).edit()
             .putBoolean(KEY_IS_LOCKED, false)
             .putLong(KEY_END_AT, 0L)
             .putLong(KEY_END_ELAPSED_MS, 0L)
             .putInt(KEY_BOOT_COUNT, -1)
+            .putBoolean(KEY_IS_SCHEDULED_SLOT, false)
             .commit()
     }
 

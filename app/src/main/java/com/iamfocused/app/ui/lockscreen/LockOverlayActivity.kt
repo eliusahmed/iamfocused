@@ -947,7 +947,9 @@ private fun LockScreenContent(
                             text = currentTimeText,
                             color = Color.White,
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                         Text(
                             text = "•",
@@ -956,7 +958,10 @@ private fun LockScreenContent(
                         Text(
                             text = currentDateText,
                             color = Color(0xFFCBD5E1),
-                            style = MaterialTheme.typography.bodyMedium
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -983,8 +988,27 @@ private fun LockScreenContent(
                         text = if (isBangla) activeLock.subjectNameBn else activeLock.subjectNameEn,
                         color = Color.White,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    if (DeviceLockStateStore.isScheduledSlotLock(lockContext)) {
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color(0x33FFFFFF)
+                        ) {
+                            Text(
+                                text = bi(isBangla, "Scheduled", "শিডিউলড"),
+                                color = Color(0xFF99F6E4),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
 
                 if (pomodoroState.isPomodoroActive && pomodoroState.phase == PomodoroPhase.WORK) {

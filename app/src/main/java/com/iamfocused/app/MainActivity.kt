@@ -142,6 +142,7 @@ class MainActivity : ComponentActivity() {
 
             var permissionStatus by remember { mutableStateOf(PermissionHelper.checkAll(context)) }
             var selectedTab by remember { mutableIntStateOf(0) }
+            var statsInitialCalendar by remember { mutableStateOf(false) }
             var showPermissions by remember { mutableStateOf(false) }
             var showSettings by remember { mutableStateOf(false) }
             var showNotesSheet by remember { mutableStateOf(false) }
@@ -380,6 +381,7 @@ class MainActivity : ComponentActivity() {
                                         NavigationBarItem(
                                             selected = selectedTab == 2,
                                             onClick = {
+                                                statsInitialCalendar = false
                                                 selectedTab = 2
                                                 pickRandomQuote()
                                             },
@@ -400,10 +402,17 @@ class MainActivity : ComponentActivity() {
                                     0 -> FocusScreen(
                                         settings = settings,
                                         subjects = subjects,
+                                        slots = slots,
                                         todayMinutes = todayMinutes,
                                         streakDays = stats.streakDays,
                                         permissionStatus = permissionStatus,
                                         onOpenStats = {
+                                            statsInitialCalendar = false
+                                            selectedTab = 2
+                                            pickRandomQuote()
+                                        },
+                                        onOpenCalendar = {
+                                            statsInitialCalendar = true
                                             selectedTab = 2
                                             pickRandomQuote()
                                         },
@@ -450,7 +459,17 @@ class MainActivity : ComponentActivity() {
                                     )
                                     2 -> StatsScreen(
                                         settings = settings,
-                                        stats = stats
+                                        stats = stats,
+                                        slots = slots,
+                                        initialViewCalendar = statsInitialCalendar,
+                                        onOpenFocus = {
+                                            selectedTab = 0
+                                            pickRandomQuote()
+                                        },
+                                        onOpenSchedule = {
+                                            selectedTab = 1
+                                            pickRandomQuote()
+                                        }
                                     )
                                 }
                             }
