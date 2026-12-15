@@ -40,6 +40,7 @@ object DeviceLockStateStore {
     private const val KEY_LOCK_END_SOUND = "lock_end_sound_enabled"
     private const val KEY_LOCK_END_VIBRATION = "lock_end_vibration_enabled"
     private const val KEY_SHOW_LOCK_TODOS = "show_lock_screen_todos"
+    private const val KEY_LAST_COMPLETED_END_MS = "last_completed_session_end_ms"
     private const val KEY_POMO_ACTIVE = "pomo_active"
     private const val KEY_POMO_TOTAL_ROUNDS = "pomo_total_rounds"
     private const val KEY_POMO_CURRENT_ROUND = "pomo_current_round"
@@ -179,6 +180,17 @@ object DeviceLockStateStore {
 
     fun isShowLockScreenTodosEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_SHOW_LOCK_TODOS, true)
+
+    @Synchronized
+    fun markCompletionAlertedIfNew(context: Context, sessionEndAtMs: Long): Boolean {
+        val p = prefs(context)
+        val prev = p.getLong(KEY_LAST_COMPLETED_END_MS, 0L)
+        if (sessionEndAtMs > 0L && prev == sessionEndAtMs) {
+            return false
+        }
+        p.edit().putLong(KEY_LAST_COMPLETED_END_MS, sessionEndAtMs).commit()
+        return true
+    }
 
     fun savePomodoroState(context: Context, state: PomodoroState) {
         prefs(context).edit()

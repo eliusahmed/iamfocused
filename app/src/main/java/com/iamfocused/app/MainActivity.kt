@@ -262,6 +262,7 @@ class MainActivity : ComponentActivity() {
                             onSetWallpaperDimAlpha = viewModel::setWallpaperDimAlpha,
                             onSetCustomPinnedQuote = viewModel::setCustomPinnedQuote,
                             onSetShowLockScreenTodos = viewModel::setShowLockScreenTodos,
+                            onSetLockScreenTimeout = viewModel::setLockScreenTimeoutSeconds,
                             onOpenWhitelist = { showWhitelistSheet = true },
                             onOpenPermissions = { showPermissions = true },
                             onExportBackup = viewModel::exportBackupToUri,

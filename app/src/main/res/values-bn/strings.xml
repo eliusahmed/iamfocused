@@ -5,5 +5,6 @@
     <string name="channel_lock_desc">ফোন লক চলাকালীন বাকি সময় দেখায়।</string>
     <string name="channel_slot_name">নির্ধারিত পড়ার সময়</string>
     <string name="channel_slot_desc">নির্ধারিত পড়ার স্লটের নোটিফিকেশন।</string>
+    <string name="anti_tamper_service_description">ঐচ্ছিক অ্যান্টি-ট্যাম্পার গার্ড: ফোকাস লক চলাকালীন Force Stop, Active Apps বা Device Admin বন্ধের স্ক্রিন খোলা প্রতিরোধ করে। ১০০% অফলাইন।</string>
 </resources>
 

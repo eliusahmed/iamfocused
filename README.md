@@ -1,114 +1,154 @@
+<div align="center">
+
 # I Am Focused
 
-A distraction-free, 100% offline Android study lock & focus companion built for **BCS** and competitive exam aspirants, with full **English** and **বাংলা** support and a modern frosted Glassmorphism UI.
+**A 100% offline, distraction-free Android study lock & focus companion built for students and competitive exam aspirants.**
+
+*Full **English** & **বাংলা** localization • Light & AMOLED Dark UI • Open-Source & Ad-Free*
+
+<p>
+  <a href="https://github.com/eliusahmed/iamfocused/releases/latest">
+    <img src="https://img.shields.io/github/v/release/eliusahmed/iamfocused?style=flat-square&color=10b981&label=Latest%20Release" alt="Latest Release v1.0.7" />
+  </a>
+  <img src="https://img.shields.io/badge/Android-7.0%2B%20%7C%20API%2024%E2%80%9336-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 7.0+ | API 24-36" />
+  <img src="https://img.shields.io/badge/Stack-Kotlin%20%E2%80%A2%20Jetpack%20Compose%20%E2%80%A2%20Material%203-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin, Jetpack Compose, Material 3" />
+  <img src="https://img.shields.io/badge/Privacy-100%25%20Offline%20%E2%80%A2%20Ad--Free%20%E2%80%A2%20Open%20Source-0f172a?style=flat-square" alt="100% Offline, Ad-Free, Open Source" />
+</p>
+
+### [Download Latest APK (v1.0.7)](https://github.com/eliusahmed/iamfocused/releases/latest)
+
+[Features](#core-features) • [Screenshots](#screenshots) • [Download](#installation-updating--oem-setup) • [Permissions & Privacy](#privacy--transparency) • [Tech Stack](#tech-stack--architecture) • [Build from Source](#build-from-source)
+
+</div>
 
 ---
 
-## Key Features
+## Why I Am Focused?
 
-### 1. Reliable Focus Lock & 3 Strictness Tiers
-Every lock begins with a **5-second countdown** and includes a **30-second accidental-start cancel** grace window on the lock screen.
-
-| Mode | Early Unlock | Emergency Calls | Allowed Study Apps | Max Duration |
-| :--- | :--- | :---: | :---: | :--- |
-| **Standard** *(Default)* | 3-step reflection (Quote check → 3-min cooldown → Type `QUIT STUDY`) | Allowed | Allowed | Unlimited |
-| **Strict** | Not unlockable early | Allowed | Allowed | Unlimited |
-| **Lockdown** | Not unlockable early | Blocked | Blocked | 12 hours |
-
-- **Reboot & Background Survival**: Active lock state is stored in Direct-Boot protected storage (`DeviceLockStateStore`) and guarded by `AlarmManager`, `JobScheduler`, foreground service promotion, and screen-wake checks.
-
-### 2. Optional Whitelisted Study App Mode
-- Pick approved study tools (such as PDF readers, dictionaries, or note apps) from **Allowed Study Apps**.
-- Launch them directly from the lock screen dock in **Standard** or **Strict** mode.
-- Leaving or switching away from an allowed app immediately re-locks the device.
-
-### 3. Lock Screen Study Tools & Visuals
-- Animated **falling sand-timer** inside a gradient circular countdown ring.
-- Live **clock & date** pill (helpful while status bars stay hidden).
-- Tap-to-rotate **motivational quotes** in English and বাংলা.
-- Built-in **Study Calculator**, offline **Ambient Rain/Brown Noise** synthesizer (`AudioTrack`), and **Emergency Dialer** (`999`, `112`, or custom number with a 20s grace window).
-
-### 4. Subjects, Routine Scheduler & Home Screen Widget
-- **Subjects**: 10 pre-seeded BCS subjects (Bangla, English, Bangladesh Affairs, International Affairs, Geography & Environment, General Science, Computer & IT, Mathematics, Mental Ability, Ethics & Good Governance) plus custom subjects in a compact 2-row foldable grid.
-- **Convenient Duration Picker**: One-tap presets (`15m`–`12h`), smooth slider, quick `-15m` / `+15m` / `+1h` buttons, and expandable exact `H:M:S` input.
-- **Daily/Weekly Routine Slots**: Schedule recurring study locks (`Sat–Thu`, `Every day`, or custom weekdays) with 5-minute pre-lock notifications and optional **Auto Do Not Disturb**.
-- **Home Screen Widget**: Shows your exam countdown, today's focus progress, and one-tap **Lock 30m** / **Lock 1h** buttons.
-
-### 5. Full-Featured Study Analytics
-- Tapping **Today's Focus** on the home tab opens **Stats** directly.
-- Filter analytics across **Today**, **7 Days**, **30 Days**, and **All Time**.
-- Includes KPI cards (**Focus Time**, **Completion %**, **Current & Best Streak**, **Distractions Blocked**), **Last 7 Days Trend** bar chart, **Subject Bar Chart** & share-percentage breakdown, **10-Week Consistency Heatmap**, and **Recent Study Sessions** history.
-
-### 6. Settings, Backup & Bilingual Experience
-- **100% Offline & Private**: Zero network permission, zero analytics/tracking. Everything stays on your device in Room & DataStore.
-- **JSON Backup & Restore**: Export your settings, custom subjects, scheduled slots, and study history to a `.json` file and restore anytime.
-- **Themes & Languages**: Light, Dark (AMOLED-friendly), and System theme modes; instant **English / বাংলা** switching.
-- **In-App FAQ & Permission Guide**: Step-by-step setup instructions including Android 13–16 **Allow Restricted Settings** fix.
+| Capability | I Am Focused (`v1.0.7`) | Generic Phone Lockers / Detox Apps |
+| :--- | :---: | :---: |
+| **100% Offline Privacy** | ✅ Zero internet permission, zero trackers | ❌ Cloud accounts, analytics, or telemetry |
+| **Ads & Paywalls** | ✅ Completely free & open-source | ❌ Subscriptions, ads, or locked tiers |
+| **Study Tracking & Exam Countdown** | ✅ Subject-wise stats, goals, streaks & countdown | ⚠️ Basic screen-time counters only |
+| **Pomodoro + Lock-Screen Tools** | ✅ `25/5` & `50/10` cycles, To-Dos & ambient audio | ❌ Usually separate paid apps |
+| **Smart Study App Whitelist** | ✅ PDFs, AI tools & Dual/Cloned apps supported | ⚠️ Often breaks on OEM App Lock or Dual Apps |
+| **Optional Anti-Tamper Protection** | ✅ Opt-in Device Admin & scoped Accessibility Guard | ❌ Either missing or always mandatory |
+| **Bilingual UI** | ✅ Full **English** & **বাংলা** | ❌ English-only |
 
 ---
 
-## Permissions & Why They Are Needed
+## Core Features
 
-I Am Focused avoids Play-Store-restricted Accessibility Services and Device Admin APIs. Instead, it uses standard Android focus permissions locally:
+### Focus & Study Engine
+- **3 Strictness Tiers:** Choose **Standard** *(3-step reflection unlock)*, **Strict** *(no early unlock; calls & allowed study apps stay accessible)*, or **Lockdown** *(maximum focus; blocks all external apps and calls)*.
+- **Recurring Daily Schedules:** Create study time slots with fast **alarm-style Start/End time pickers**, duration preview, compact single-row repeat days, and automatic DND activation.
+- **Subjects, Goals & Analytics:** Comes with 10 editable/archivable starter subjects, custom subject colors, daily focus goals (up to 24h), study streaks, subject breakdowns, and a live target exam countdown.
 
-| Permission | Purpose |
-| :--- | :--- |
-| **Display over other apps** (`SYSTEM_ALERT_WINDOW`) | Shows the lock shield immediately when leaving the lock screen or switching out of an allowed app. |
-| **Usage Access** (`PACKAGE_USAGE_STATS`) | Detects foreground app switches during active lock sessions. |
-| **Alarms & Reminders** (`SCHEDULE_EXACT_ALARM`) | Triggers scheduled study slots on time and powers lock watchdogs. |
-| **Do Not Disturb Access** (`ACCESS_NOTIFICATION_POLICY`) | *(Optional)* Enables Auto-DND during focus sessions and restores your previous ringer profile afterward. |
-| **Notifications** (`POST_NOTIFICATIONS`) | Displays the active timer status and 5-minute pre-lock slot reminders. |
+### Pomodoro & Lock Screen Studio
+- **Auto-Rollover Pomodoro Cycles:** Built-in `25/5` and `50/10` cycles with round counters, ongoing break status notifications, and 30-second break-ending warnings.
+- **Lock Screen Studio (with Live Preview):** Set a custom gallery wallpaper with a `25%`–`85%` dim slider, pin a personal motivational quote or dua, and preview changes in real time.
+- **Lock-Screen To-Dos & Display Timer:** Tick off up to 3 active checklist tasks directly from the lock screen, and choose a display-off timeout (`Default`, `30s`, `1m`, `5m`, `10m`, `Custom`, or **`Keep On`**) to watch your countdown and quote without premature dimming.
+- **Offline Procedural Ambient Audio:** Zero-bloat `AudioTrack`-generated **Brown Noise**, **Soft Fan**, **Rain**, and **White Noise**—no external MP3 assets or internet required.
+- **Reliable Screen-Off Completion Alerts:** Uses `AlarmManager.setExactAndAllowWhileIdle` (with safe fallback) and a dedicated `focus_complete_v2` notification channel so end-of-session sound and vibration fire reliably even with the screen off.
 
-### Fixing "Restricted Setting" on Android 13–16 (Sideloaded APKs)
-When installing APKs directly outside Google Play, Android may gray out **Usage Access** or **Display over other apps**:
-1. Open **App Info** for **I Am Focused** (accessible from the in-app Permissions / FAQ sheet).
-2. Tap the **⋮** (3-dot menu) at the top-right corner of **App Info**.
-3. Select **Allow restricted settings** and verify with your PIN or fingerprint.
-4. Return to **Permissions** and grant **Usage Access** and **Display over other apps**.
+### Smart Whitelist & Multi-Layer Anti-Tamper
+- **Allowed Study Apps (Primary & Dual/Work Profiles):** Whitelist PDF readers, ChatGPT, Gemini, Live MCQ, dictionaries, or cloned/dual apps with API 34+ Background Activity Launch support, OEM App Lock grace, and instant re-lock when you exit.
+- **Optional Uninstall Protection (Device Admin):** Opt-in toggle in *Focus & Lock Controls* and *Permissions & Battery Guide* to prevent accidental uninstallation while locked (can be toggled off anytime).
+- **Optional Anti-Tamper Guard (Scoped Accessibility):** Strictly opt-in, package-filtered `AccessibilityService` (`com.android.settings`, `com.android.systemui`, and OEM security managers) that blocks **Force Stop**, **Quick Settings Active Apps**, and **Device Admin** deactivation during active focus locks—with zero node traversal when unlocked.
 
-> **Tip for Xiaomi / Oppo / Realme / Vivo / Samsung users:** Set Battery usage to **Unrestricted / No restrictions** (and enable **Autostart** where available) so background timers and scheduled slots are not killed by OEM power savers.
+### 4×2 AMOLED Home-Screen Widget
+- Displays your target exam name, today's focus progress, remaining days (or study streak), and pinned/daily-rotating quote.
+- Dual-state bottom bar: 1-tap **`25m`**, **`45m`**, **`1h`**, and **`Pomo`** quick-lock buttons when idle, or a live **`Focusing • Ends ...`** status pill when locked.
 
----
-
-## Tech Stack & Project Structure
-
-- **Language & UI**: Kotlin, Jetpack Compose, Material 3 (`compileSdk 36`, `targetSdk 36`, `minSdk 26`)
-- **Persistence**: Room (`FocusedDatabase`, DAOs, entities) + Jetpack Preferences DataStore + Direct-Boot `SharedPreferences`
-- **Background & Locking**: `FocusLockService` (Foreground `specialUse`), `LockWatchdogScheduler`, `LockWatchdogReceiver`, `LockWatchdogJobService`, `SlotScheduler`, `BootCompletedReceiver`
-
-```text
-app/src/main/java/com/iamfocused/app/
-├── data/
-│   ├── local/db/       # Room database, entities, DAOs
-│   ├── local/prefs/    # DataStore & Direct-Boot DeviceLockStateStore
-│   └── repository/     # FocusRepository & stats/backup engine
-├── domain/model/       # StrictnessLevel, ActiveLockState, UserSettings, DayBitmask
-├── service/            # FocusLockService, window shield, watchdogs, boot/slot receivers
-├── ui/
-│   ├── components/     # Glass UI components, countdown dialog, permissions & app picker
-│   ├── focus/          # FocusScreen
-│   ├── lockscreen/     # LockOverlayActivity & sand-timer/aurora Canvas effects
-│   ├── schedule/       # ScheduleScreen & TimeSlot editor
-│   ├── settings/       # SettingsScreen & FaqAndGuideSheet
-│   ├── stats/          # StatsScreen (charts, heatmap, breakdown, history)
-│   └── theme/          # Material 3 Light/Dark Glass theme
-├── util/               # PermissionHelper, OemBatteryHelper, AmbientSoundPlayer
-└── widget/             # FocusWidgetProvider
-```
+### Bilingual, Themeable & Portable
+- Switch seamlessly between **English** and **বাংলা** and across **System**, **Light**, and **AMOLED Dark** themes.
+- Export and restore your subjects, schedules, stats, and preferences offline via portable **JSON backup** (`v1.0.5`+ backward-compatible).
 
 ---
 
-## Build & Test
+## Screenshots
+
+<!-- Drop PNG captures into docs/screenshots/ matching the filenames below -->
+<div align="center">
+<table>
+  <tr>
+    <td align="center"><b>Focus Dashboard</b></td>
+    <td align="center"><b>Lock Screen Studio</b></td>
+    <td align="center"><b>Allowed Study Apps</b></td>
+    <td align="center"><b>4×2 AMOLED Widget</b></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/focus_dashboard.png" alt="Focus Dashboard" width="200" /></td>
+    <td><img src="docs/screenshots/lock_screen_studio.png" alt="Lock Screen Studio" width="200" /></td>
+    <td><img src="docs/screenshots/whitelist_sheet.png" alt="Allowed Study Apps" width="200" /></td>
+    <td><img src="docs/screenshots/home_widget.png" alt="4x2 AMOLED Home Widget" width="200" /></td>
+  </tr>
+</table>
+</div>
+
+---
+
+## Installation, Updating & OEM Setup
+
+1. Download the latest universal APK from [**GitHub Releases (v1.0.7)**](https://github.com/eliusahmed/iamfocused/releases/latest).
+2. Open the APK on your Android device (`Android 7.0+`, API `24–36`) and allow installing from your browser/file manager if prompted.
+3. Grant **Display Over Other Apps** and **Usage Access** in the setup sheet (optional permissions like DND, Device Admin, and Anti-Tamper Guard can be enabled anytime from Settings).
+
+> **Updating from `v1.0.5` or `v1.0.6`:** Install `v1.0.7` directly over your existing app—your subjects, study history, schedules, notes, and settings are preserved automatically (`FocusedDatabase` stays at `version = 1`).
+
+<details>
+<summary><b>OEM Battery, Restricted Settings & Lock Reliability Tips (Samsung, Xiaomi, Honor, Tecno)</b></summary>
+
+- **Samsung (One UI):**
+  - If sideloading is blocked, temporarily turn off **Auto Blocker** in *Settings → Security and privacy*.
+  - If Accessibility or Usage Access is grayed out (*"Restricted setting"*), open *App Info → ⋮ (top-right) → Allow restricted settings*.
+- **Xiaomi / Redmi / Poco (MIUI / HyperOS):**
+  - Enable **Autostart** in *App Info*, set Battery Saver to **No restrictions**, and lock **I Am Focused** in Recents.
+- **Honor (MagicOS) & Huawei:**
+  - Open *Settings → Battery → App launch → I Am Focused → Manage manually* and enable **Auto-launch**, **Secondary launch**, and **Run in background**.
+- **Tecno / Infinix (HiOS / XOS):**
+  - Exempt **I Am Focused** in *Phone Master / Battery Lab* and enable **Allow background activity** so screen-off `AlarmManager` completion alerts fire on time.
+
+</details>
+
+---
+
+## Privacy & Transparency
+
+**I Am Focused** does **not** request `INTERNET` permission. Every study session, note, wallpaper, and backup file stays 100% on your device—with zero ads, zero analytics, and zero cloud tracking.
+
+| Permission / Capability | Required? | Why It Is Used |
+| :--- | :---: | :--- |
+| **Usage Access** (`PACKAGE_USAGE_STATS`) | Required | Detects distracting app launches during an active lock so allowed study apps stay open and everything else re-locks. |
+| **Display Over Other Apps** (`SYSTEM_ALERT_WINDOW`) | Required | Displays the full-screen focus lock and shield overlay over distracting apps. |
+| **Exact Alarms & Battery Exemption** | Recommended | Keeps scheduled study slots, Pomodoro breaks, and screen-off session completion alerts accurate. |
+| **Do Not Disturb Access** | Optional | Silences social notifications automatically while studying while allowing calls in Standard/Strict modes. |
+| **Device Admin** (`BIND_DEVICE_ADMIN`) | Optional | Prevents uninstalling the app while Uninstall Protection is toggled ON (no wipe or password policies). |
+| **Accessibility Service** (`FocusAntiTamperService`) | Optional | Strictly scoped to Settings & SystemUI to block *Force Stop*, *Active Apps*, and *Device Admin* changes only while locked. |
+
+---
+
+## Tech Stack & Architecture
+
+- **Language & UI:** Kotlin, Jetpack Compose (BOM), Material 3 (`1.0.7` / `versionCode = 7`, `minSdk = 24`, `targetSdk = 36`, Java 17 + core library desugaring)
+- **Local Persistence:** Room (`FocusedDatabase`, `version = 1` via KSP), Jetpack DataStore Preferences, Direct-Boot Device-Protected `SharedPreferences` (`DeviceLockStateStore`)
+- **Background & Scheduling:** `ForegroundService` (`specialUse`), `AlarmManager` (`SessionCompleteAlarmReceiver`, `LockWatchdogReceiver`, `SlotAlarmReceiver`, `PomodoroAlarmReceiver`), `JobScheduler` (`LockWatchdogJobService`)
+- **Audio & Home Widget:** Procedural `AudioTrack` noise synthesis (`AmbientSoundPlayer`) and pure XML `RemoteViews` app widget (`FocusWidgetProvider`)
+
+---
+
+## Build from Source
 
 ```bash
-# Run unit tests
-./gradlew testDebugUnitTest
-
-# Build debug APK
+git clone https://github.com/eliusahmed/iamfocused.git
+cd iamfocused
 ./gradlew assembleDebug
 ```
 
-## Developer & Community
-- **Developer**: [Elius Ahmed](https://github.com/eliusahmed)
-- **Repository**: [github.com/eliusahmed/iamfocused](https://github.com/eliusahmed/iamfocused)
-- **Telegram Community**: [t.me/IamFocusedNow](https://t.me/IamFocusedNow)
+---
+
+<div align="center">
+
+Built by **Elius Ahmed** • Join the community on [Telegram](https://t.me/IamFocusedNow)
+
+</div>

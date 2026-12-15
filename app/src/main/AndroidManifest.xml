@@ -82,6 +82,12 @@
             android:enabled="true"
             android:exported="false" />
 
+        <!-- Exact Session-End Alert Alarm Receiver (Works While Screen Off) -->
+        <receiver
+            android:name=".service.SessionCompleteAlarmReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
         <!-- Persistent Watchdog Receiver (Survives QS Active Apps Stop) -->
         <receiver
             android:name=".service.LockWatchdogReceiver"
@@ -109,6 +115,34 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/focus_widget_info" />
         </receiver>
+
+        <!-- Optional Device Admin Receiver for Uninstall Protection -->
+        <receiver
+            android:name=".service.FocusDeviceAdminReceiver"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin_policies" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Optional Anti-Tamper Accessibility Service (Strictly Opt-In) -->
+        <service
+            android:name=".service.FocusAntiTamperService"
+            android:exported="false"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/anti_tamper_accessibility_config" />
+        </service>
 
         <!-- Restore Active Lock & Scheduled Slots After Device Reboot -->
         <receiver

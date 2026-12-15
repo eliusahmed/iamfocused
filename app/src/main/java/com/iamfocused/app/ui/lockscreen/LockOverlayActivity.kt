@@ -1,6 +1,7 @@
 package com.iamfocused.app.ui.lockscreen
 
 import androidx.core.content.ContextCompat
+import android.app.ActivityOptions
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -151,6 +152,8 @@ class LockOverlayActivity : ComponentActivity() {
 
     private var audioModeListener: AudioManager.OnModeChangedListener? = null
     private var dualProfileChoiceState by mutableStateOf<Pair<String, List<Pair<UserHandle, LauncherActivityInfo>>>?>(null)
+    private var lastUserInteractionTick by mutableLongStateOf(0L)
+    private var keepScreenOnActive by mutableStateOf(false)
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val settledFocusNotifyRunnable = Runnable {
@@ -233,6 +236,16 @@ ContextCompat.registerReceiver(
                 }
             }
 
+            LaunchedEffect(settings.lockScreenTimeoutSeconds) {
+                keepScreenOnActive = settings.lockScreenTimeoutSeconds == -1
+                if (keepScreenOnActive) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    restoreScreenBrightness()
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+
             FocusedTheme(themeMode = ThemeMode.DARK) {
                 LockScreenContent(
                     activeLock = activeLock,
@@ -241,9 +254,19 @@ ContextCompat.registerReceiver(
                     wallpaperDimAlpha = settings.wallpaperDimAlpha,
                     customPinnedQuote = settings.customPinnedQuote,
                     showLockScreenTodos = settings.showLockScreenTodos,
+                    lockScreenTimeoutSeconds = settings.lockScreenTimeoutSeconds,
+                    lastUserInteractionTick = lastUserInteractionTick,
                     isBangla = settings.language == AppLanguage.BANGLA,
                     soundPlayer = soundPlayer,
-                    onDialogStateChanged = { open -> isInternalDialogOpen = open },
+                    onDialogStateChanged = { open ->
+                        isInternalDialogOpen = open
+                        if (open) restoreScreenBrightness()
+                    },
+                    onScreenTimeoutExpired = {
+                        if (isForegroundVisible && !isInternalDialogOpen && !isFinishing) {
+                            dimScreenForSleep()
+                        }
+                    },
                     onTick = { syncCallBarsIfNeeded(force = false) },
                     onLaunchStudyApp = { pkg ->
                         val profiles = resolveStudyAppProfiles(pkg)
@@ -262,7 +285,14 @@ ContextCompat.registerReceiver(
                                     Intent.FLAG_ACTIVITY_NEW_TASK or
                                         Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
                                 )
-                                runCatching { startActivity(launchIntent) }
+                                val balOptions = buildBalActivityOptionsBundle()
+                                runCatching {
+                                    if (balOptions != null) {
+                                        startActivity(launchIntent, balOptions)
+                                    } else {
+                                        startActivity(launchIntent)
+                                    }
+                                }
                             }
                         }
                     },
@@ -333,6 +363,12 @@ ContextCompat.registerReceiver(
         }
     }
 
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        lastUserInteractionTick++
+        restoreScreenBrightness()
+    }
+
     override fun onStart() {
         super.onStart()
         isActivityStarted = true
@@ -353,6 +389,8 @@ ContextCompat.registerReceiver(
         isActivityStarted = true
         isForegroundVisible = true
         allowExternalSwitchUntilElapsedMs = 0L
+        lastUserInteractionTick++
+        restoreScreenBrightness()
         applyImmersiveLockBars()
         if (isLockSessionActive && !FocusLockService.isRunning) {
             runCatching { FocusLockService.resumeLock(this) }
@@ -365,6 +403,7 @@ ContextCompat.registerReceiver(
     override fun onPause() {
         isForegroundVisible = false
         hasSettledFocus = false
+        restoreScreenBrightness()
         cancelPendingFocusHandlers()
         super.onPause()
     }
@@ -391,6 +430,7 @@ ContextCompat.registerReceiver(
         isActivityStarted = false
         isForegroundVisible = false
         hasSettledFocus = false
+        restoreScreenBrightness()
         super.onStop()
         cancelPendingFocusHandlers()
         if (!isExternalSwitchAllowed()) {
@@ -418,6 +458,36 @@ profiles.forEach { userHandle ->
         return result
     }
 
+    private fun buildBalActivityOptionsBundle(): Bundle? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null
+        return ActivityOptions.makeBasic().apply {
+            setPendingIntentBackgroundActivityStartMode(
+                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+            )
+            setShareIdentityEnabled(false)
+        }.toBundle()
+    }
+
+    private fun dimScreenForSleep() {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val lp = window.attributes
+        if (lp.screenBrightness != 0.01f) {
+            lp.screenBrightness = 0.01f
+            window.attributes = lp
+        }
+    }
+
+    private fun restoreScreenBrightness() {
+        if (!keepScreenOnActive) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        val lp = window.attributes
+        if (lp.screenBrightness != WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
+            lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            window.attributes = lp
+        }
+    }
+
     private fun launchStudyAppProfile(
         pkg: String,
         userHandle: UserHandle,
@@ -426,6 +496,7 @@ profiles.forEach { userHandle ->
         allowExternalSwitchUntilElapsedMs = SystemClock.elapsedRealtime() + EXTERNAL_SWITCH_GRACE_MS
         cancelPendingFocusHandlers()
         FocusLockService.grantAllowedAppLaunchGrace(this, pkg)
+        val balOptions = buildBalActivityOptionsBundle()
 
         if (userHandle == Process.myUserHandle()) {
             val directIntent = (resolveStudyAppLaunchIntent(pkg) ?: Intent(Intent.ACTION_MAIN).apply {
@@ -434,20 +505,60 @@ profiles.forEach { userHandle ->
             }).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
             }
-            if (runCatching { startActivity(directIntent) }.isSuccess) {
-                return
+            val directOk = runCatching {
+                if (balOptions != null) {
+                    startActivity(directIntent, balOptions)
+                } else {
+                    startActivity(directIntent)
+                }
+            }.isSuccess
+            if (directOk) return
+
+            val launcherApps = getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+            val launcherOk = runCatching {
+                if (launcherApps != null) {
+                    launcherApps.startMainActivity(activityInfo.componentName, userHandle, null, balOptions)
+                    true
+                } else {
+                    false
+                }
+            }.getOrDefault(false)
+            if (launcherOk) return
+
+            val explicitFallback = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+                component = activityInfo.componentName
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
             }
+            runCatching {
+                if (balOptions != null) {
+                    startActivity(explicitFallback, balOptions)
+                } else {
+                    startActivity(explicitFallback)
+                }
+            }
+            return
         }
 
         val launcherApps = getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
         val launched = runCatching {
-            launcherApps?.startMainActivity(activityInfo.componentName, userHandle, null, null)
-            launcherApps != null
+            if (launcherApps != null) {
+                launcherApps.startMainActivity(activityInfo.componentName, userHandle, null, balOptions)
+                true
+            } else {
+                false
+            }
         }.getOrDefault(false)
         if (!launched) {
             resolveStudyAppLaunchIntent(pkg)?.let { fallback ->
                 fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-                runCatching { startActivity(fallback) }
+                runCatching {
+                    if (balOptions != null) {
+                        startActivity(fallback, balOptions)
+                    } else {
+                        startActivity(fallback)
+                    }
+                }
             }
         }
     }
@@ -458,12 +569,26 @@ profiles.forEach { userHandle ->
             addCategory(Intent.CATEGORY_LAUNCHER)
             setPackage(pkg)
         }
-        val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            packageManager.queryIntentActivities(mainIntent, PackageManager.ResolveInfoFlags.of(0))
+        val primaryMatches = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.queryIntentActivities(
+                mainIntent,
+                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong())
+            )
         } else {
             @Suppress("DEPRECATION")
-            packageManager.queryIntentActivities(mainIntent, 0)
-        }.firstOrNull()?.activityInfo ?: return null
+            packageManager.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
+        }
+        val resolved = (primaryMatches.firstOrNull() ?: run {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.queryIntentActivities(
+                    mainIntent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DISABLED_COMPONENTS.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.queryIntentActivities(mainIntent, PackageManager.MATCH_DISABLED_COMPONENTS)
+            }.firstOrNull()
+        })?.activityInfo ?: return null
         return Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
             component = ComponentName(resolved.packageName, resolved.name)
@@ -547,6 +672,9 @@ profiles.forEach { userHandle ->
         isActivityStarted = false
         isForegroundVisible = false
         hasSettledFocus = false
+        keepScreenOnActive = false
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        restoreScreenBrightness()
         cancelPendingFocusHandlers()
         soundPlayer.stop()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -573,7 +701,7 @@ profiles.forEach { userHandle ->
         var hasSettledFocus: Boolean = false
             private set
 
-        private const val EXTERNAL_SWITCH_GRACE_MS = 4_000L
+        private const val EXTERNAL_SWITCH_GRACE_MS = 15_000L
         private const val FOCUS_SETTLE_HIDE_MS = 320L
     }
 }
@@ -586,9 +714,12 @@ private fun LockScreenContent(
     wallpaperDimAlpha: Float,
     customPinnedQuote: String,
     showLockScreenTodos: Boolean,
+    lockScreenTimeoutSeconds: Int,
+    lastUserInteractionTick: Long,
     isBangla: Boolean,
     soundPlayer: AmbientSoundPlayer,
     onDialogStateChanged: (Boolean) -> Unit,
+    onScreenTimeoutExpired: () -> Unit,
     onTick: () -> Unit,
     onLaunchStudyApp: (String) -> Unit,
     onEmergencyCall: (String?) -> Unit,
@@ -652,6 +783,24 @@ private fun LockScreenContent(
             nowMs = System.currentTimeMillis()
             onTick()
             delay(1000L)
+        }
+    }
+
+    LaunchedEffect(
+        lockScreenTimeoutSeconds,
+        lastUserInteractionTick,
+        showSoundSheet,
+        showNotesSheet,
+        showEmergencyDialog,
+        showExitChallenge,
+        lockdownNotice,
+        showMistakeUndoDialog
+    ) {
+        val anyDialogOpen = showSoundSheet || showNotesSheet || showEmergencyDialog ||
+            showExitChallenge || lockdownNotice || showMistakeUndoDialog
+        if (lockScreenTimeoutSeconds > 0 && !anyDialogOpen) {
+            delay(lockScreenTimeoutSeconds * 1000L)
+            onScreenTimeoutExpired()
         }
     }
 

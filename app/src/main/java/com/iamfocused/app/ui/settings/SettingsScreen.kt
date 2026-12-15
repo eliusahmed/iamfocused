@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -77,6 +78,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -98,20 +100,28 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.iamfocused.app.BuildConfig
 import com.iamfocused.app.domain.model.AppLanguage
 import com.iamfocused.app.domain.model.StrictnessLevel
 import com.iamfocused.app.domain.model.ThemeMode
 import com.iamfocused.app.domain.model.UserSettings
+import com.iamfocused.app.service.FocusAntiTamperService
+import com.iamfocused.app.service.FocusDeviceAdminReceiver
+import com.iamfocused.app.ui.components.AntiTamperDisclosureDialog
 import com.iamfocused.app.ui.components.GlassCard
 import com.iamfocused.app.ui.components.WhatsNewDialog
 import com.iamfocused.app.ui.components.appFilterChipBorder
 import com.iamfocused.app.ui.components.appFilterChipColors
 import com.iamfocused.app.ui.components.bi
 import com.iamfocused.app.ui.components.formatDurationMinutes
+import com.iamfocused.app.ui.components.formatDurationSeconds
 import com.iamfocused.app.util.PermissionStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -152,6 +162,7 @@ fun SettingsScreen(
     onSetWallpaperDimAlpha: (Float) -> Unit,
     onSetCustomPinnedQuote: (String) -> Unit,
     onSetShowLockScreenTodos: (Boolean) -> Unit,
+    onSetLockScreenTimeout: (Int) -> Unit,
     onOpenWhitelist: () -> Unit,
     onOpenPermissions: () -> Unit,
     onExportBackup: (Uri, (Boolean) -> Unit) -> Unit,
@@ -159,8 +170,27 @@ fun SettingsScreen(
     onResetStats: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val isBangla = settings.language == AppLanguage.BANGLA
+
+    var isDeviceAdminActive by remember {
+        mutableStateOf(FocusDeviceAdminReceiver.isActive(context))
+    }
+    var isAntiTamperEnabled by remember {
+        mutableStateOf(FocusAntiTamperService.isEnabled(context))
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isDeviceAdminActive = FocusDeviceAdminReceiver.isActive(context)
+                isAntiTamperEnabled = FocusAntiTamperService.isEnabled(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     var currentTopic by rememberSaveable { mutableStateOf(SettingsTopic.HUB) }
     var wallpaperReloadKey by remember { mutableIntStateOf(0) }
@@ -186,6 +216,8 @@ fun SettingsScreen(
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showFaqSheet by remember { mutableStateOf(false) }
     var showWhatsNewDialog by remember { mutableStateOf(false) }
+    var showAntiTamperDisclosure by remember { mutableStateOf(false) }
+    var showCustomTimeoutDialog by remember { mutableStateOf(false) }
 
     // Hoisted ActivityResultLaunchers outside AnimatedContent so results survive transitions
     val wallpaperPickerLauncher = rememberLauncherForActivityResult(
@@ -480,6 +512,11 @@ fun SettingsScreen(
                         val vibText = if (settings.lockEndVibrationEnabled) bi(isBangla, "Vibration On", "ভাইব্রেশন চালু") else bi(isBangla, "Vibration Off", "ভাইব্রেশন বন্ধ")
                         val wallText = if (settings.hasCustomWallpaper) bi(isBangla, "Custom wallpaper", "কাস্টম ওয়ালপেপার") else bi(isBangla, "Default theme", "ডিফল্ট থিম")
                         val todoText = if (settings.showLockScreenTodos) bi(isBangla, "To-Do On", "টু-ডু চালু") else bi(isBangla, "To-Do Off", "টু-ডু বন্ধ")
+                        val timeoutText = when (settings.lockScreenTimeoutSeconds) {
+                            -1 -> bi(isBangla, " • Keep On", " • স্ক্রিন চালু")
+                            0 -> ""
+                            else -> " • ${formatDurationSeconds(settings.lockScreenTimeoutSeconds.toLong(), isBangla)} ${bi(isBangla, "off", "অফ")}"
+                        }
                         val themeText = when (settings.themeMode) {
                             ThemeMode.SYSTEM -> bi(isBangla, "System theme", "সিস্টেম থিম")
                             ThemeMode.LIGHT -> bi(isBangla, "Light theme", "লাইট থিম")
@@ -499,7 +536,7 @@ fun SettingsScreen(
                                 icon = Icons.Rounded.Wallpaper,
                                 tint = Color(0xFF2DD4BF),
                                 title = bi(isBangla, "Lock Screen Studio", "লক স্ক্রিন স্টুডিও"),
-                                subtitle = "$wallText • ${bi(isBangla, "Dim", "ডিম")} ${(settings.wallpaperDimAlpha * 100).toInt()}% • $todoText",
+                                subtitle = "$wallText • ${bi(isBangla, "Dim", "ডিম")} ${(settings.wallpaperDimAlpha * 100).toInt()}%$timeoutText • $todoText",
                                 shape = expressiveRowShape(index = 1, count = 5),
                                 onClick = { currentTopic = SettingsTopic.LOCK_STUDIO }
                             )
@@ -656,6 +693,56 @@ fun SettingsScreen(
 
                                 HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
 
+                                SettingsSwitchRow(
+                                    title = bi(isBangla, "Uninstall Protection (Device Admin)", "আনইনস্টল প্রোটেকশন (Device Admin)"),
+                                    subtitle = bi(
+                                        isBangla,
+                                        "Prevent uninstalling the app while focus lock is active",
+                                        "ফোকাস লক চলাকালীন অ্যাপ আনইনস্টল হওয়া প্রতিরোধ করুন"
+                                    ),
+                                    checked = isDeviceAdminActive,
+                                    onCheckedChange = { enable ->
+                                        if (enable) {
+                                            FocusDeviceAdminReceiver.requestEnable(context)
+                                        } else {
+                                            FocusDeviceAdminReceiver.removeActiveAdmin(context)
+                                            isDeviceAdminActive = FocusDeviceAdminReceiver.isActive(context)
+                                        }
+                                    }
+                                )
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+
+                                SettingsSwitchRow(
+                                    title = bi(isBangla, "Anti-Tamper Guard (Accessibility)", "অ্যান্টি-ট্যাম্পার গার্ড (Accessibility)"),
+                                    subtitle = bi(
+                                        isBangla,
+                                        "Block Force Stop & Active Apps while locked (Optional)",
+                                        "লক চলাকালীন Force Stop ও Active Apps বন্ধ রাখুন (ঐচ্ছিক)"
+                                    ),
+                                    checked = isAntiTamperEnabled,
+                                    onCheckedChange = { enable ->
+                                        if (enable && !FocusAntiTamperService.isEnabled(context)) {
+                                            showAntiTamperDisclosure = true
+                                        } else {
+                                            if (!enable) {
+                                                Toast.makeText(
+                                                    context,
+                                                    bi(
+                                                        isBangla,
+                                                        "Turn off I Am Focused in Accessibility Settings",
+                                                        "Accessibility Settings থেকে এটি বন্ধ করুন"
+                                                    ),
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                            FocusAntiTamperService.openAccessibilitySettings(context)
+                                        }
+                                    }
+                                )
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+
                                 SettingsActionRow(
                                     icon = Icons.Rounded.Apps,
                                     title = bi(isBangla, "Allowed Study Apps", "অনুমোদিত পড়ার অ্যাপ"),
@@ -756,7 +843,7 @@ fun SettingsScreen(
                                 HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
 
                                 Text(
-                                    text = bi(isBangla, "Pinned Lock Quote / Dua", "লক স্ক্রিনে পিন করা কোট বা দোয়া"),
+                                    text = bi(isBangla, "Pinned Lock Quote", "লক স্ক্রিনে পিন করা কোট"),
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 OutlinedTextField(
@@ -766,8 +853,8 @@ fun SettingsScreen(
                                         Text(
                                             bi(
                                                 isBangla,
-                                                "Optional custom quote or dua for lock screen",
-                                                "লক স্ক্রিনের জন্য নিজের কোট বা দোয়া (ঐচ্ছিক)"
+                                                "Optional custom quote  for lock screen",
+                                                "লক স্ক্রিনের জন্য নিজের কোট (ঐচ্ছিক)"
                                             )
                                         )
                                     },
@@ -813,6 +900,102 @@ fun SettingsScreen(
                                     checked = settings.showLockScreenTodos,
                                     onCheckedChange = onSetShowLockScreenTodos
                                 )
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+
+                                Text(
+                                    text = bi(isBangla, "Lock Screen Timeout", "লক স্ক্রিন অটো অফ টাইমার"),
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = bi(
+                                        isBangla,
+                                        "Turn off screen automatically while locked to save battery",
+                                        "ব্যাটারি বাঁচাতে লক অবস্থায় স্বয়ংক্রিয়ভাবে স্ক্রিন বন্ধ হবে"
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                val presetRow1 = listOf(
+                                    0 to bi(isBangla, "Default", "ডিফল্ট"),
+                                    30 to bi(isBangla, "30s", "৩০সে"),
+                                    60 to bi(isBangla, "1m", "১মি"),
+                                    300 to bi(isBangla, "5m", "৫মি")
+                                )
+                                val presetRow2 = listOf(
+                                    600 to bi(isBangla, "10m", "১০মি"),
+                                    -1 to bi(isBangla, "Keep On", "স্ক্রিন চালু")
+                                )
+                                val presetValues = setOf(-1, 0, 30, 60, 300, 600)
+                                val isCustomTimeout = settings.lockScreenTimeoutSeconds !in presetValues
+                                val customLabel = if (isCustomTimeout) {
+                                    "${bi(isBangla, "Custom", "কাস্টম")} (${formatDurationSeconds(settings.lockScreenTimeoutSeconds.toLong(), isBangla)})"
+                                } else {
+                                    bi(isBangla, "Custom", "কাস্টম")
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    presetRow1.forEach { (sec, label) ->
+                                        val isSel = settings.lockScreenTimeoutSeconds == sec
+                                        FilterChip(
+                                            selected = isSel,
+                                            onClick = { onSetLockScreenTimeout(sec) },
+                                            colors = appFilterChipColors(),
+                                            border = appFilterChipBorder(selected = isSel),
+                                            modifier = Modifier.weight(1f),
+                                            label = {
+                                                Text(
+                                                    text = label,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Clip
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    presetRow2.forEach { (sec, label) ->
+                                        val isSel = settings.lockScreenTimeoutSeconds == sec
+                                        FilterChip(
+                                            selected = isSel,
+                                            onClick = { onSetLockScreenTimeout(sec) },
+                                            colors = appFilterChipColors(),
+                                            border = appFilterChipBorder(selected = isSel),
+                                            modifier = Modifier.weight(1f),
+                                            label = {
+                                                Text(
+                                                    text = label,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Clip
+                                                )
+                                            }
+                                        )
+                                    }
+                                    FilterChip(
+                                        selected = isCustomTimeout,
+                                        onClick = { showCustomTimeoutDialog = true },
+                                        colors = appFilterChipColors(),
+                                        border = appFilterChipBorder(selected = isCustomTimeout),
+                                        modifier = Modifier.weight(1.3f),
+                                        label = {
+                                            Text(
+                                                text = customLabel,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -971,7 +1154,7 @@ fun SettingsScreen(
                                 SettingsActionRow(
                                     icon = Icons.Rounded.AutoAwesome,
                                     title = bi(isBangla, "What's New", "নতুন আপডেট"),
-                                    subtitle = bi(isBangla, "See what's new in v1.0.6", "v1.0.6-এর নতুন ফিচারগুলো দেখুন"),
+                                    subtitle = bi(isBangla, "See what's new in v1.0.7", "v1.0.7-এর নতুন ফিচারগুলো দেখুন"),
                                     trailingText = bi(isBangla, "View", "দেখুন"),
                                     onClick = { showWhatsNewDialog = true }
                                 )
@@ -1163,6 +1346,100 @@ fun SettingsScreen(
     if (showWhatsNewDialog) {
         WhatsNewDialog(
             onDismiss = { showWhatsNewDialog = false }
+        )
+    }
+
+    if (showAntiTamperDisclosure) {
+        AntiTamperDisclosureDialog(
+            isBangla = isBangla,
+            onOpenAppInfo = {
+                showAntiTamperDisclosure = false
+                FocusAntiTamperService.openAppInfoSettings(context)
+            },
+            onContinue = {
+                showAntiTamperDisclosure = false
+                FocusAntiTamperService.openAccessibilitySettings(context)
+            },
+            onDismiss = { showAntiTamperDisclosure = false }
+        )
+    }
+
+    if (showCustomTimeoutDialog) {
+        var useMinutes by remember {
+            mutableStateOf(settings.lockScreenTimeoutSeconds <= 0 || settings.lockScreenTimeoutSeconds >= 60)
+        }
+        var inputText by remember {
+            val initVal = when {
+                settings.lockScreenTimeoutSeconds <= 0 -> "3"
+                useMinutes -> (settings.lockScreenTimeoutSeconds / 60).coerceAtLeast(1).toString()
+                else -> settings.lockScreenTimeoutSeconds.toString()
+            }
+            mutableStateOf(initVal)
+        }
+        AlertDialog(
+            onDismissRequest = { showCustomTimeoutDialog = false },
+            title = { Text(bi(isBangla, "Custom Screen Timeout", "কাস্টম স্ক্রিন টাইমার")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = bi(
+                            isBangla,
+                            "Set how long the lock screen stays lit before dimming (5s to 2h).",
+                            "ডিম হওয়ার আগে লক স্ক্রিন কতক্ষণ চালু থাকবে তা লিখুন (৫সে – ২ঘ)।"
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = inputText,
+                        onValueChange = { value -> inputText = value.filter { it.isDigit() }.take(4) },
+                        label = {
+                            Text(
+                                if (useMinutes) bi(isBangla, "Minutes", "মিনিট")
+                                else bi(isBangla, "Seconds", "সেকেন্ড")
+                            )
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = useMinutes,
+                            onClick = { useMinutes = true },
+                            colors = appFilterChipColors(),
+                            border = appFilterChipBorder(selected = useMinutes),
+                            modifier = Modifier.weight(1f),
+                            label = { Text(bi(isBangla, "Minutes", "মিনিট")) }
+                        )
+                        FilterChip(
+                            selected = !useMinutes,
+                            onClick = { useMinutes = false },
+                            colors = appFilterChipColors(),
+                            border = appFilterChipBorder(selected = !useMinutes),
+                            modifier = Modifier.weight(1f),
+                            label = { Text(bi(isBangla, "Seconds", "সেকেন্ড")) }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val raw = inputText.toIntOrNull() ?: 1
+                        val totalSec = (if (useMinutes) raw * 60 else raw).coerceIn(5, 7200)
+                        onSetLockScreenTimeout(totalSec)
+                        showCustomTimeoutDialog = false
+                    }
+                ) {
+                    Text(bi(isBangla, "Save", "সেভ"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCustomTimeoutDialog = false }) {
+                    Text(bi(isBangla, "Cancel", "বাতিল"))
+                }
+            }
         )
     }
 }

@@ -87,7 +87,8 @@ data class UserSettings(
     val wallpaperDimAlpha: Float = 0.55f,
     val customPinnedQuote: String = "",
     val showLockScreenTodos: Boolean = true,
-    val lastSeenVersionCode: Int = 0
+    val lastSeenVersionCode: Int = 0,
+    val lockScreenTimeoutSeconds: Int = 0
 )
 
 data class InstalledAppInfo(

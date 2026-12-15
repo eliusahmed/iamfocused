@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -33,17 +34,27 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.iamfocused.app.service.FocusAntiTamperService
+import com.iamfocused.app.service.FocusDeviceAdminReceiver
 import com.iamfocused.app.util.OemBatteryHelper
 import com.iamfocused.app.util.PermissionHelper
 import com.iamfocused.app.util.PermissionStatus
@@ -107,9 +118,30 @@ fun PermissionSetupSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { onRefresh() }
+
+    var isDeviceAdminActive by remember {
+        mutableStateOf(FocusDeviceAdminReceiver.isActive(context))
+    }
+    var isAntiTamperEnabled by remember {
+        mutableStateOf(FocusAntiTamperService.isEnabled(context))
+    }
+    var showAntiTamperDisclosure by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isDeviceAdminActive = FocusDeviceAdminReceiver.isActive(context)
+                isAntiTamperEnabled = FocusAntiTamperService.isEnabled(context)
+                onRefresh()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val oemGuide = remember { OemBatteryHelper.getDeviceGuide() }
 
@@ -192,6 +224,109 @@ fun PermissionSetupSheet(
             )
 
             Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (isDeviceAdminActive) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    }
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (isDeviceAdminActive) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        contentDescription = null,
+                        tint = if (isDeviceAdminActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = bi(isBangla, "Uninstall Protection (Device Admin)", "আনইনস্টল প্রোটেকশন (Device Admin)"),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = bi(
+                                isBangla,
+                                "Prevent uninstalling the app while focus lock is active",
+                                "ফোকাস লক চলাকালীন অ্যাপ আনইনস্টল হওয়া প্রতিরোধ করুন"
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = isDeviceAdminActive,
+                        onCheckedChange = { enable ->
+                            if (enable) {
+                                FocusDeviceAdminReceiver.requestEnable(context)
+                            } else {
+                                FocusDeviceAdminReceiver.removeActiveAdmin(context)
+                                isDeviceAdminActive = FocusDeviceAdminReceiver.isActive(context)
+                            }
+                        }
+                    )
+                }
+            }
+
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (isAntiTamperEnabled) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    }
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (isAntiTamperEnabled) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        contentDescription = null,
+                        tint = if (isAntiTamperEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = bi(isBangla, "Anti-Tamper Guard (Accessibility)", "অ্যান্টি-ট্যাম্পার গার্ড (Accessibility)"),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = bi(
+                                isBangla,
+                                "Block Force Stop & Active Apps while locked (Optional)",
+                                "লক চলাকালীন Force Stop ও Active Apps বন্ধ রাখুন (ঐচ্ছিক)"
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = isAntiTamperEnabled,
+                        onCheckedChange = { enable ->
+                            if (enable && !FocusAntiTamperService.isEnabled(context)) {
+                                showAntiTamperDisclosure = true
+                            } else {
+                                FocusAntiTamperService.openAccessibilitySettings(context)
+                            }
+                        }
+                    )
+                }
+            }
+
+            Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                 shape = RoundedCornerShape(14.dp)
             ) {
@@ -251,6 +386,99 @@ fun PermissionSetupSheet(
             }
         }
     }
+
+    if (showAntiTamperDisclosure) {
+        AntiTamperDisclosureDialog(
+            isBangla = isBangla,
+            onOpenAppInfo = {
+                showAntiTamperDisclosure = false
+                FocusAntiTamperService.openAppInfoSettings(context)
+            },
+            onContinue = {
+                showAntiTamperDisclosure = false
+                FocusAntiTamperService.openAccessibilitySettings(context)
+            },
+            onDismiss = { showAntiTamperDisclosure = false }
+        )
+    }
+}
+
+@Composable
+fun AntiTamperDisclosureDialog(
+    isBangla: Boolean,
+    onOpenAppInfo: () -> Unit,
+    onContinue: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = bi(isBangla, "Anti-Tamper Guard (Optional)", "অ্যান্টি-ট্যাম্পার গার্ড (ঐচ্ছিক)"),
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = bi(
+                        isBangla,
+                        "• Why it's needed: Activates ONLY during an active focus lock to block App Info (Force Stop), Active Apps, and Device Admin deactivation.",
+                        "• কেন প্রয়োজন: শুধুমাত্র ফোকাস লক চলাকালীন App Info (Force Stop), Active Apps ও Device Admin বন্ধ করা প্রতিরোধ করতে কাজ করে।"
+                    ),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    text = bi(
+                        isBangla,
+                        "• Privacy guarantee: Runs 100% offline. Never reads passwords, messages, or personal apps.",
+                        "• প্রাইভেসি গ্যারান্টি: ১০০% অফলাইন। কখনোই পাসওয়ার্ড, মেসেজ বা ব্যক্তিগত অ্যাপ পড়ে না।"
+                    ),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = bi(isBangla, "Android 13–16 Restricted Settings Note", "Android 13–16 Restricted Settings নোট"),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = bi(
+                                isBangla,
+                                "If Android blocks the toggle as a 'Restricted setting', tap Open App Info → ⋮ (top-right) → Allow restricted settings, then return here.",
+                                "অ্যান্ড্রয়েড যদি 'Restricted setting' দেখিয়ে ব্লক করে, তবে Open App Info → উপরে ডানদিকে ⋮ → Allow restricted settings চালু করে ফিরে আসুন।"
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(
+                            onClick = onOpenAppInfo,
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(bi(isBangla, "Open App Info", "App Info খুলুন"))
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onContinue) {
+                Text(bi(isBangla, "Continue to Accessibility", "Accessibility খুলুন"))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(bi(isBangla, "Cancel", "বাতিল"))
+            }
+        }
+    )
 }
 
 @Composable

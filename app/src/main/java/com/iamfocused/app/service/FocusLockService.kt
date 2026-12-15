@@ -317,6 +317,12 @@ class FocusLockService : Service() {
             isStoppingNormally = false
             LockWatchdogScheduler.scheduleNext(this@FocusLockService)
             LockWatchdogJobService.schedule(this@FocusLockService)
+            SessionCompleteAlarmReceiver.scheduleExactAlarm(
+                this@FocusLockService,
+                activeEndAtMs,
+                state.sessionId,
+                state.subjectNameEn
+            )
             FocusWidgetProvider.requestUpdate(this@FocusLockService)
             promoteToForeground(remainingMs, state.subjectNameEn)
             lastOverlayLaunchMs = SystemClock.elapsedRealtime()
@@ -345,6 +351,12 @@ class FocusLockService : Service() {
             isStoppingNormally = false
             LockWatchdogScheduler.scheduleNext(this@FocusLockService)
             LockWatchdogJobService.schedule(this@FocusLockService)
+            SessionCompleteAlarmReceiver.scheduleExactAlarm(
+                this@FocusLockService,
+                activeEndAtMs,
+                active.sessionId,
+                active.subjectNameEn
+            )
             FocusWidgetProvider.requestUpdate(this@FocusLockService)
             promoteToForeground(remaining, active.subjectNameEn)
             val fgInfo = queryForegroundInfo()
@@ -463,7 +475,10 @@ class FocusLockService : Service() {
                                     nonWhitelistedEscapeTicks = 0
                                     false
                                 }
-                                fgPkg == SYSTEMUI_PACKAGE && LockOverlayActivity.isActivityStarted -> {
+                                fgPkg == SYSTEMUI_PACKAGE && (LockOverlayActivity.isActivityStarted || now < activeAppLaunchGraceUntilMs()) -> {
+                                    false
+                                }
+                                fgPkg != null && now < activeAppLaunchGraceUntilMs() && isLauncherPackage(fgPkg) -> {
                                     false
                                 }
                                 fgPkg != null && isAllowedPackage(fgPkg, fgClass) -> {
@@ -543,7 +558,9 @@ class FocusLockService : Service() {
 
     private fun stopLockSession(completedNaturally: Boolean, returnToApp: Boolean? = null) {
         isStoppingNormally = true
+        val capturedEndAtMs = activeEndAtMs
         DeviceLockStateStore.clear(this)
+        SessionCompleteAlarmReceiver.cancelExactAlarm(this)
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val shouldReturnToApp = returnToApp ?: (
             pm.isInteractive && (LockOverlayActivity.isActivityStarted || windowOverlay.isShowing())
@@ -560,7 +577,12 @@ class FocusLockService : Service() {
             val previous = repo.finishLockSession(completedNaturally)
             restoreDnd(previous.previousDndFilter)
             if (completedNaturally) {
-                triggerNaturalCompletionAlert(previous.subjectNameEn)
+                val alertEndMs = capturedEndAtMs.takeIf { it > 0L } ?: previous.endAtMs
+                SessionCompleteAlarmReceiver.triggerCompletionAlert(
+                    this@FocusLockService,
+                    alertEndMs,
+                    previous.subjectNameEn
+                )
                 val pomo = DeviceLockStateStore.readPomodoroState(this@FocusLockService)
                 if (pomo.isPomodoroActive && pomo.phase == PomodoroPhase.WORK) {
                     if (pomo.currentRound < pomo.totalRounds) {
@@ -748,6 +770,17 @@ class FocusLockService : Service() {
             return info
         }
         return lastKnownResumedInfo
+    }
+
+    private fun isLauncherPackage(pkg: String): Boolean {
+        val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val homePkg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.resolveActivity(homeIntent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+        }?.activityInfo?.packageName
+        return pkg == homePkg
     }
 
     private fun getDefaultImePackage(): String? {
@@ -974,82 +1007,6 @@ class FocusLockService : Service() {
         return result
     }
 
-    private fun triggerNaturalCompletionAlert(subjectLabel: String) {
-        val soundEnabled = DeviceLockStateStore.isLockEndSoundEnabled(this)
-        val vibrationEnabled = DeviceLockStateStore.isLockEndVibrationEnabled(this)
-
-        // 1. Short ringtone alert (auto-stopped after 4s)
-        if (soundEnabled) {
-            runCatching {
-                val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                if (uri != null) {
-                    val ringtone = RingtoneManager.getRingtone(applicationContext, uri)
-                    if (ringtone != null) {
-                        ringtone.audioAttributes = AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ALARM)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                        ringtone.play()
-                        Handler(Looper.getMainLooper()).postDelayed({
-                            runCatching {
-                                if (ringtone.isPlaying) ringtone.stop()
-                            }
-                        }, 4_000L)
-                    }
-                }
-            }
-        }
-
-        // 2. Double-pulse vibration across API 24-36
-        if (vibrationEnabled) {
-            runCatching {
-                val pattern = longArrayOf(0, 300, 150, 300, 150, 450)
-                val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-                    vm.defaultVibrator
-                } else {
-                    @Suppress("DEPRECATION")
-                    getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    val effect = VibrationEffect.createWaveform(pattern, -1)
-                    val attrs = VibrationAttributes.Builder()
-                        .setUsage(VibrationAttributes.USAGE_ALARM)
-                        .build()
-                    vibrator.vibrate(effect, attrs)
-                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
-                } else {
-                    @Suppress("DEPRECATION")
-                    vibrator.vibrate(pattern, -1)
-                }
-            }
-        }
-
-        // 3. High-importance completion notification
-        runCatching {
-            val openAppIntent = PendingIntent.getActivity(
-                this,
-                4702,
-                Intent(this, MainActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            val notif = NotificationCompat.Builder(this, CHANNEL_SLOT_ID)
-                .setSmallIcon(R.drawable.ic_lock_notif)
-                .setContentTitle("Focus session complete!")
-                .setContentText("Completed: $subjectLabel")
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setAutoCancel(true)
-                .setContentIntent(openAppIntent)
-                .build()
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.notify(COMPLETION_NOTIFICATION_ID, notif)
-        }
-    }
-
     override fun onDestroy() {
         isRunning = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -1091,6 +1048,7 @@ class FocusLockService : Service() {
 
         const val CHANNEL_LOCK_ID = "focus_lock_channel"
         const val CHANNEL_SLOT_ID = "slot_alert_channel"
+        const val CHANNEL_COMPLETE_ID = "focus_complete_v2"
         private const val NOTIFICATION_ID = 4701
         private const val COMPLETION_NOTIFICATION_ID = 4702
         private const val GEMINI_BARD_PACKAGE = "com.google.android.apps.bard"
@@ -1106,7 +1064,7 @@ class FocusLockService : Service() {
         const val ACTION_LOCK_ENDED = "com.iamfocused.app.ACTION_LOCK_ENDED"
 
         private const val DIALER_GRACE_MS = 20_000L
-        private const val ALLOWED_APP_LAUNCH_GRACE_MS = 10_000L
+        private const val ALLOWED_APP_LAUNCH_GRACE_MS = 15_000L
         private const val REASSERT_COOLDOWN_MS = 900L
         private const val MAX_REASSERT_ATTEMPTS = 2
         private const val SYSTEMUI_PACKAGE = "com.android.systemui"
@@ -1268,8 +1226,29 @@ class FocusLockService : Service() {
             ).apply {
                 description = context.getString(R.string.channel_slot_desc)
             }
+            val completeChannel = NotificationChannel(
+                CHANNEL_COMPLETE_ID,
+                "Focus Session Complete",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Sound and vibration alert when a focus lock finishes."
+                val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                if (soundUri != null) {
+                    setSound(
+                        soundUri,
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                }
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 300, 150, 300, 150, 450)
+            }
             nm.createNotificationChannel(lockChannel)
             nm.createNotificationChannel(slotChannel)
+            nm.createNotificationChannel(completeChannel)
         }
 
         fun startLock(

@@ -281,6 +281,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setLockScreenTimeoutSeconds(seconds: Int) {
+        val normalized = if (seconds <= 0) {
+            if (seconds == -1) -1 else 0
+        } else {
+            seconds.coerceIn(5, 7200)
+        }
+        viewModelScope.launch {
+            repo.updateSettings { it.copy(lockScreenTimeoutSeconds = normalized) }
+        }
+    }
+
     fun resetStudyStats() {
         viewModelScope.launch {
             repo.clearAllStats()

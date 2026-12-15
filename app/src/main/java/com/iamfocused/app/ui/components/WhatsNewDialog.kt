@@ -18,11 +18,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Wallpaper
-import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -48,34 +47,29 @@ private data class WhatsNewEntry(
 
 private val WHATS_NEW_ITEMS = listOf(
     WhatsNewEntry(
+        icon = Icons.Rounded.Security,
+        title = "Optional Anti-Tamper Guard (Accessibility)",
+        description = "Blocks Force Stop, Quick Settings Active Apps, and Device Admin changes while a study lock is active."
+    ),
+    WhatsNewEntry(
+        icon = Icons.Rounded.Lock,
+        title = "Uninstall Protection (Device Admin)",
+        description = "Optional toggle in Focus & Lock Controls to prevent uninstalling the app during focus sessions."
+    ),
+    WhatsNewEntry(
         icon = Icons.Rounded.Timer,
-        title = "Pomodoro Focus Cycles",
-        description = "25/5 & 50/10 auto-rollover cycles with break countdowns and 30s warnings."
+        title = "Custom Lock Screen Display Timer",
+        description = "Choose presets up to 30m, set a custom duration, or keep the screen on while watching the timer and quote."
     ),
     WhatsNewEntry(
-        icon = Icons.Rounded.Wallpaper,
-        title = "Lock Screen Studio",
-        description = "Custom gallery wallpapers, dim slider, and pinned quote/dua with live preview."
-    ),
-    WhatsNewEntry(
-        icon = Icons.Rounded.Checklist,
-        title = "Lock-Screen To-Dos & Ambient Sounds",
-        description = "Tick off up to 3 active tasks while locked, plus offline Brown Noise, Fan, Rain & White Noise."
-    ),
-    WhatsNewEntry(
-        icon = Icons.Rounded.Widgets,
-        title = "Home-Screen Quick-Lock Widget",
-        description = "4×2 AMOLED widget with exam countdown, daily quote, and 1-tap 25m / 45m / 1h / Pomo presets."
-    ),
-    WhatsNewEntry(
-        icon = Icons.Rounded.Tune,
-        title = "Topic-Wise Settings & Alarm Time Picker",
-        description = "Modern Bento Settings Hub and fast alarm-style schedule pickers."
+        icon = Icons.Rounded.NotificationsActive,
+        title = "Reliable Screen-Off Completion Alerts",
+        description = "Upgraded AlarmManager scheduling and notification channel so end-of-session sound and vibration trigger reliably even with the screen off."
     ),
     WhatsNewEntry(
         icon = Icons.Rounded.Apps,
-        title = "Smarter Whitelist & OEM Fixes",
-        description = "Dual/Cloned app support, OEM App Lock compatibility, and pinned Save buttons on all screen sizes."
+        title = "Whitelisted App Launch Fix (Android 14–16)",
+        description = "Improved background-launch handling and fallback resolution so allowed study apps open reliably across Samsung, Honor, Xiaomi, and Realme phones."
     )
 )
 
@@ -107,7 +101,7 @@ fun WhatsNewDialog(onDismiss: () -> Unit) {
                     color = MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Text(
-                        text = "v1.0.6",
+                        text = "v1.0.7",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,

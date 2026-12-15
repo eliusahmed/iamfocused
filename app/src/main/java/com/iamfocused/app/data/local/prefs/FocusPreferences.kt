@@ -54,6 +54,7 @@ class FocusPreferences(private val context: Context) {
         val CUSTOM_PINNED_QUOTE = stringPreferencesKey("custom_pinned_quote")
         val SHOW_LOCK_SCREEN_TODOS = booleanPreferencesKey("show_lock_screen_todos")
         val LAST_SEEN_VERSION_CODE = intPreferencesKey("last_seen_version_code")
+        val LOCK_SCREEN_TIMEOUT_SECONDS = intPreferencesKey("lock_screen_timeout_seconds")
     }
 
     val activeLockFlow: Flow<ActiveLockState> = context.focusDataStore.data.map { prefs ->
@@ -90,7 +91,8 @@ class FocusPreferences(private val context: Context) {
             wallpaperDimAlpha = (prefs[Keys.WALLPAPER_DIM_ALPHA] ?: 0.55f).coerceIn(0.25f, 0.85f),
             customPinnedQuote = prefs[Keys.CUSTOM_PINNED_QUOTE] ?: "",
             showLockScreenTodos = prefs[Keys.SHOW_LOCK_SCREEN_TODOS] ?: true,
-            lastSeenVersionCode = prefs[Keys.LAST_SEEN_VERSION_CODE] ?: 0
+            lastSeenVersionCode = prefs[Keys.LAST_SEEN_VERSION_CODE] ?: 0,
+            lockScreenTimeoutSeconds = prefs[Keys.LOCK_SCREEN_TIMEOUT_SECONDS] ?: 0
         )
     }
 
@@ -152,6 +154,7 @@ class FocusPreferences(private val context: Context) {
             prefs[Keys.CUSTOM_PINNED_QUOTE] = updated.customPinnedQuote.take(150)
             prefs[Keys.SHOW_LOCK_SCREEN_TODOS] = updated.showLockScreenTodos
             prefs[Keys.LAST_SEEN_VERSION_CODE] = updated.lastSeenVersionCode
+            prefs[Keys.LOCK_SCREEN_TIMEOUT_SECONDS] = updated.lockScreenTimeoutSeconds
         }
         DeviceLockStateStore.saveWhitelist(context, updated.whitelistedPackages)
         DeviceLockStateStore.saveLockEndAlertPrefs(
@@ -171,6 +174,23 @@ class FocusPreferences(private val context: Context) {
     suspend fun setLastSeenVersionCode(versionCode: Int) {
         context.focusDataStore.edit { prefs ->
             prefs[Keys.LAST_SEEN_VERSION_CODE] = versionCode
+        }
+    }
+
+    val lockScreenTimeoutSecondsFlow: Flow<Int> = context.focusDataStore.data.map { prefs ->
+        prefs[Keys.LOCK_SCREEN_TIMEOUT_SECONDS] ?: 0
+    }
+
+    suspend fun getLockScreenTimeoutSeconds(): Int = lockScreenTimeoutSecondsFlow.first()
+
+    suspend fun setLockScreenTimeoutSeconds(seconds: Int) {
+        val normalized = if (seconds <= 0) {
+            if (seconds == -1) -1 else 0
+        } else {
+            seconds.coerceIn(5, 7200)
+        }
+        context.focusDataStore.edit { prefs ->
+            prefs[Keys.LOCK_SCREEN_TIMEOUT_SECONDS] = normalized
         }
     }
 
