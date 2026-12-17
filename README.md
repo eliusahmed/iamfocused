@@ -8,14 +8,14 @@
 
 <p>
   <a href="https://github.com/eliusahmed/iamfocused/releases/latest">
-    <img src="https://img.shields.io/github/v/release/eliusahmed/iamfocused?style=flat-square&color=10b981&label=Latest%20Release" alt="Latest Release v1.0.7" />
+    <img src="https://img.shields.io/github/v/release/eliusahmed/iamfocused?style=flat-square&color=10b981&label=Latest%20Release" alt="Latest Release v1.0.8" />
   </a>
   <img src="https://img.shields.io/badge/Android-7.0%2B%20%7C%20API%2024%E2%80%9336-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 7.0+ | API 24-36" />
   <img src="https://img.shields.io/badge/Stack-Kotlin%20%E2%80%A2%20Jetpack%20Compose%20%E2%80%A2%20Material%203-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin, Jetpack Compose, Material 3" />
   <img src="https://img.shields.io/badge/Privacy-100%25%20Offline%20%E2%80%A2%20Ad--Free%20%E2%80%A2%20Open%20Source-0f172a?style=flat-square" alt="100% Offline, Ad-Free, Open Source" />
 </p>
 
-### [Download Latest APK (v1.0.7)](https://github.com/eliusahmed/iamfocused/releases/latest)
+### [Download Latest APP](https://github.com/eliusahmed/iamfocused/releases/latest)
 
 [Features](#core-features) • [Screenshots](#screenshots) • [Download](#installation-updating--oem-setup) • [Permissions & Privacy](#privacy--transparency) • [Tech Stack](#tech-stack--architecture) • [Build from Source](#build-from-source)
 
@@ -25,7 +25,7 @@
 
 ## Why I Am Focused?
 
-| Capability | I Am Focused (`v1.0.7`) | Generic Phone Lockers / Detox Apps |
+| Capability | I Am Focused  | Generic Phone Lockers / Detox Apps |
 | :--- | :---: | :---: |
 | **100% Offline Privacy** | ✅ Zero internet permission, zero trackers | ❌ Cloud accounts, analytics, or telemetry |
 | **Ads & Paywalls** | ✅ Completely free & open-source | ❌ Subscriptions, ads, or locked tiers |
