@@ -91,11 +91,11 @@
 
 ## Installation, Updating & OEM Setup
 
-1. Download the latest universal APK from [**GitHub Releases (v1.0.7)**](https://github.com/eliusahmed/iamfocused/releases/latest).
+1. Download the latest universal APK from [**GitHub Releases **](https://github.com/eliusahmed/iamfocused/releases/latest).
 2. Open the APK on your Android device (`Android 7.0+`, API `24–36`) and allow installing from your browser/file manager if prompted.
 3. Grant **Display Over Other Apps** and **Usage Access** in the setup sheet (optional permissions like DND, Device Admin, and Anti-Tamper Guard can be enabled anytime from Settings).
 
-> **Updating from `v1.0.5` or `v1.0.6`:** Install `v1.0.7` directly over your existing app—your subjects, study history, schedules, notes, and settings are preserved automatically (`FocusedDatabase` stays at `version = 1`).
+> **Updating from `v1.0.5` or `v1.0.6`:** Install `v1.0.8` directly over your existing app—your subjects, study history, schedules, notes, and settings are preserved automatically (`FocusedDatabase` stays at `version = 1`).
 
 <details>
 <summary><b>OEM Battery, Restricted Settings & Lock Reliability Tips (Samsung, Xiaomi, Honor, Tecno)</b></summary>
@@ -131,7 +131,7 @@
 
 ## Tech Stack & Architecture
 
-- **Language & UI:** Kotlin, Jetpack Compose (BOM), Material 3 (`1.0.7` / `versionCode = 7`, `minSdk = 24`, `targetSdk = 36`, Java 17 + core library desugaring)
+- **Language & UI:** Kotlin, Jetpack Compose (BOM), Material 3 (`1.0.8` / `versionCode = 7`, `minSdk = 24`, `targetSdk = 36`, Java 17 + core library desugaring)
 - **Local Persistence:** Room (`FocusedDatabase`, `version = 1` via KSP), Jetpack DataStore Preferences, Direct-Boot Device-Protected `SharedPreferences` (`DeviceLockStateStore`)
 - **Background & Scheduling:** `ForegroundService` (`specialUse`), `AlarmManager` (`SessionCompleteAlarmReceiver`, `LockWatchdogReceiver`, `SlotAlarmReceiver`, `PomodoroAlarmReceiver`), `JobScheduler` (`LockWatchdogJobService`)
 - **Audio & Home Widget:** Procedural `AudioTrack` noise synthesis (`AmbientSoundPlayer`) and pure XML `RemoteViews` app widget (`FocusWidgetProvider`)
