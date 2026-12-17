@@ -103,6 +103,21 @@ class FocusLockService : Service() {
     private var lastKnownResumedInfo: ForegroundAppInfo? = null
 
     @Volatile
+    private var sessionStartWallMs: Long = 0L
+
+    @Volatile
+    private var activeFloatingBlockPkg: String? = null
+
+    @Volatile
+    private var activeFloatingBlockResumeWallMs: Long = 0L
+
+    @Volatile
+    private var cachedHomePkg: String? = null
+
+    @Volatile
+    private var cachedHomePkgUpdatedElapsedMs: Long = 0L
+
+    @Volatile
     private var nonWhitelistedEscapeTicks: Int = 0
 
     @Volatile
@@ -241,7 +256,9 @@ class FocusLockService : Service() {
                 lastConfirmedAllowedExternalPkg = null
                 escapeReassertAttempts = 0
                 lastEscapePkg = null
-                windowOverlay.hide()
+                if (activeFloatingBlockPkg == null) {
+                    windowOverlay.hide()
+                }
             }
 
             ACTION_GRANT_DIALER_GRACE -> {
@@ -312,6 +329,9 @@ class FocusLockService : Service() {
             activeEndElapsedMs = SystemClock.elapsedRealtime() + remainingMs
             activeSubjectLabel = state.subjectNameEn
             activeStrictness = state.strictness
+            sessionStartWallMs = System.currentTimeMillis()
+            activeFloatingBlockPkg = null
+            activeFloatingBlockResumeWallMs = 0L
             lastConfirmedAllowedExternalPkg = null
             escapeReassertAttempts = 0
             lastEscapePkg = null
@@ -352,6 +372,9 @@ class FocusLockService : Service() {
             activeEndElapsedMs = SystemClock.elapsedRealtime() + remaining
             activeSubjectLabel = active.subjectNameEn
             activeStrictness = active.strictness
+            sessionStartWallMs = active.startedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+            activeFloatingBlockPkg = null
+            activeFloatingBlockResumeWallMs = 0L
             escapeReassertAttempts = 0
             lastEscapePkg = null
             isStoppingNormally = false
@@ -434,12 +457,23 @@ class FocusLockService : Service() {
                     isScreenInteractive.first { it }
                     continue
                 }
+                var loopDelayMs = 250L
                 runCatching {
                     val now = SystemClock.elapsedRealtime()
                     if (now < endElapsedMs) {
+                        updateFloatingBypassState(now)
                         // Hide overlay only once LockOverlayActivity holds settled window focus (prevents show/hide ping-pong)
-                        // or when an incoming/active call rings outside Lockdown.
-                        if (LockOverlayActivity.hasSettledFocus) {
+                        // and no pinned/floating app is active above it, or when a call rings outside Lockdown.
+                        val floatingPkg = activeFloatingBlockPkg
+                        if (floatingPkg != null) {
+                            val clock = formatClock(endElapsedMs - now)
+                            if (!windowOverlay.isShowing()) {
+                                repo.incrementBlockedAttempts()
+                            }
+                            serviceScope.launch {
+                                windowOverlay.show(subjectLabel, clock) { handleOverlayShieldTap() }
+                            }
+                        } else if (LockOverlayActivity.hasSettledFocus) {
                             escapeReassertAttempts = 0
                             lastEscapePkg = null
                             if (windowOverlay.isShowing()) {
@@ -456,11 +490,15 @@ class FocusLockService : Service() {
                             val whitelist = DeviceLockStateStore.readWhitelist(this@FocusLockService)
                             val prevUserPkg = lastConfirmedUserPackage
                             val wasInWhitelistedApp = prevUserPkg != null && isWhitelistAllowedPackage(prevUserPkg, whitelist)
+                            if (wasInWhitelistedApp) {
+                                loopDelayMs = 150L
+                            }
                             val isTransientOrEmpty = fgPkg.isNullOrBlank() ||
                                 fgPkg == "android" ||
                                 fgPkg == getDefaultImePackage() ||
                                 TRANSIENT_SYSTEM_PACKAGES.contains(fgPkg) ||
-                                dynamicPickerPackages.contains(fgPkg)
+                                dynamicPickerPackages.contains(fgPkg) ||
+                                isExplicitPhotosPickerClass(fgPkg, fgClass)
 
                             val needReassert = when {
                                 fgPkg == packageName -> {
@@ -477,26 +515,37 @@ class FocusLockService : Service() {
                                     lastEscapePkg = null
                                     false
                                 }
-                                isTransientOrEmpty && wasInWhitelistedApp -> {
+                                fgPkg != null && isLauncherPackage(fgPkg) -> {
                                     nonWhitelistedEscapeTicks = 0
-                                    false
-                                }
-                                fgPkg == SYSTEMUI_PACKAGE && (LockOverlayActivity.isActivityStarted || now < activeAppLaunchGraceUntilMs()) -> {
-                                    false
-                                }
-                                fgPkg != null && now < activeAppLaunchGraceUntilMs() && isLauncherPackage(fgPkg) -> {
-                                    false
+                                    lastConfirmedAllowedExternalPkg = null
+                                    pendingAllowedLaunchPkg = null
+                                    syncLaunchGracePkg = null
+                                    allowedAppLaunchGraceUntilElapsedMs = 0L
+                                    syncLaunchGraceUntilElapsedMs = 0L
+                                    true
                                 }
                                 fgPkg != null && isAllowedPackage(fgPkg, fgClass) -> {
                                     lastConfirmedAllowedExternalPkg = fgPkg
                                     lastConfirmedUserPackage = fgPkg
                                     nonWhitelistedEscapeTicks = 0
-                                    pendingAllowedLaunchPkg = null
-                                    syncLaunchGracePkg = null
-                                    allowedAppLaunchGraceUntilElapsedMs = 0L
-                                    syncLaunchGraceUntilElapsedMs = 0L
+                                    if (fgPkg != SYSTEMUI_PACKAGE &&
+                                        !isLauncherPackage(fgPkg) &&
+                                        !isAppLockOrBiometricPrompt(fgPkg, fgClass)
+                                    ) {
+                                        pendingAllowedLaunchPkg = null
+                                        syncLaunchGracePkg = null
+                                        allowedAppLaunchGraceUntilElapsedMs = 0L
+                                        syncLaunchGraceUntilElapsedMs = 0L
+                                    }
                                     escapeReassertAttempts = 0
                                     lastEscapePkg = null
+                                    false
+                                }
+                                isTransientOrEmpty && wasInWhitelistedApp -> {
+                                    nonWhitelistedEscapeTicks = 0
+                                    false
+                                }
+                                fgPkg == SYSTEMUI_PACKAGE && (LockOverlayActivity.isActivityStarted || now < activeAppLaunchGraceUntilMs()) -> {
                                     false
                                 }
                                 fgPkg != null && isAppLockOrBiometricPrompt(fgPkg, fgClass) -> {
@@ -555,9 +604,12 @@ class FocusLockService : Service() {
                                 }
                             }
                         }
+                    } else if (activeFloatingBlockPkg != null) {
+                        activeFloatingBlockPkg = null
+                        activeFloatingBlockResumeWallMs = 0L
                     }
                 }
-                delay(250L)
+                delay(loopDelayMs)
             }
         }
     }
@@ -574,6 +626,9 @@ class FocusLockService : Service() {
         isRunning = false
         activeEndAtMs = 0L
         activeEndElapsedMs = 0L
+        sessionStartWallMs = 0L
+        activeFloatingBlockPkg = null
+        activeFloatingBlockResumeWallMs = 0L
         timerJob?.cancel()
         guardJob?.cancel()
         windowOverlay.hide()
@@ -680,10 +735,121 @@ class FocusLockService : Service() {
         escapeReassertAttempts = 0
         lastEscapePkg = null
         lastOverlayLaunchMs = SystemClock.elapsedRealtime()
-        if (LockOverlayActivity.hasSettledFocus) {
+        if (LockOverlayActivity.hasSettledFocus && activeFloatingBlockPkg == null) {
             windowOverlay.hide()
         }
         launchLockActivity()
+    }
+
+    private fun isExplicitPhotosPickerClass(pkg: String, className: String?): Boolean {
+        if (pkg != "com.google.android.apps.photos") return false
+        val clsLower = className.orEmpty().lowercase(Locale.US)
+        return clsLower.contains("picker") ||
+            clsLower.contains("crop") ||
+            clsLower.contains("getcontent")
+    }
+
+    private fun isTransientForBypass(pkg: String, className: String?): Boolean =
+        pkg == "android" ||
+            pkg == getDefaultImePackage() ||
+            TRANSIENT_SYSTEM_PACKAGES.contains(pkg) ||
+            dynamicPickerPackages.contains(pkg) ||
+            isExplicitPhotosPickerClass(pkg, className)
+
+    private fun updateFloatingBypassState(nowElapsed: Long) {
+        if (isPhoneCallActive()) {
+            if (activeFloatingBlockPkg != null) {
+                activeFloatingBlockPkg = null
+                activeFloatingBlockResumeWallMs = 0L
+            }
+            return
+        }
+        if (nowElapsed < activeAppLaunchGraceUntilMs() || nowElapsed < activeDialerGraceUntilMs()) {
+            return
+        }
+        if (!PermissionHelper.hasUsageStatsPermission(this)) return
+
+        val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+        val end = System.currentTimeMillis()
+        val begin = end - 20_000L
+        val events = usm.queryEvents(begin, end)
+        val event = UsageEvents.Event()
+
+        val latestResumedByPkg = HashMap<String, Triple<String?, Long, Int>>()
+        val latestEndedByPkg = HashMap<String, Pair<Long, Int>>()
+        val latestStoppedByPkg = HashMap<String, Pair<Long, Int>>()
+        var eventOrder = 0
+
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            val pkg = event.packageName ?: continue
+            if (event.timeStamp < sessionStartWallMs) continue
+            val isResume = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                event.eventType == UsageEvents.Event.ACTIVITY_RESUMED
+            } else {
+                @Suppress("DEPRECATION")
+                event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
+            }
+            val isPause = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                event.eventType == UsageEvents.Event.ACTIVITY_PAUSED
+            } else {
+                @Suppress("DEPRECATION")
+                event.eventType == UsageEvents.Event.MOVE_TO_BACKGROUND
+            }
+            val isStop = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                event.eventType == UsageEvents.Event.ACTIVITY_STOPPED
+
+            val idx = eventOrder++
+            if (isResume) {
+                val prev = latestResumedByPkg[pkg]
+                if (prev == null || event.timeStamp > prev.second || (event.timeStamp == prev.second && idx > prev.third)) {
+                    latestResumedByPkg[pkg] = Triple(event.className, event.timeStamp, idx)
+                }
+            } else if (isPause || isStop) {
+                val prev = latestEndedByPkg[pkg]
+                if (prev == null || event.timeStamp > prev.first || (event.timeStamp == prev.first && idx > prev.second)) {
+                    latestEndedByPkg[pkg] = event.timeStamp to idx
+                }
+                if (isStop) {
+                    val prevStop = latestStoppedByPkg[pkg]
+                    if (prevStop == null || event.timeStamp > prevStop.first || (event.timeStamp == prevStop.first && idx > prevStop.second)) {
+                        latestStoppedByPkg[pkg] = event.timeStamp to idx
+                    }
+                }
+            }
+        }
+
+        val currentBlocked = activeFloatingBlockPkg
+        if (currentBlocked != null) {
+            val stopped = latestStoppedByPkg[currentBlocked]
+            if (stopped != null && stopped.first >= activeFloatingBlockResumeWallMs) {
+                activeFloatingBlockPkg = null
+                activeFloatingBlockResumeWallMs = 0L
+            }
+        }
+
+        var newestDisallowedPkg: String? = null
+        var newestDisallowedTs = activeFloatingBlockResumeWallMs
+        for ((pkg, resumeTriple) in latestResumedByPkg) {
+            val (cls, resumeTs, resumeIdx) = resumeTriple
+            val ended = latestEndedByPkg[pkg]
+            val hasNewerPauseOrStop = ended != null &&
+                (ended.first > resumeTs || (ended.first == resumeTs && ended.second > resumeIdx))
+            if (hasNewerPauseOrStop) continue
+            if (pkg == packageName) continue
+            if (isAllowedPackage(pkg, cls)) continue
+            if (isAppLockOrBiometricPrompt(pkg, cls)) continue
+            if (isLauncherPackage(pkg)) continue
+            if (isTransientForBypass(pkg, cls)) continue
+            if (resumeTs >= newestDisallowedTs) {
+                newestDisallowedTs = resumeTs
+                newestDisallowedPkg = pkg
+            }
+        }
+        if (newestDisallowedPkg != null) {
+            activeFloatingBlockPkg = newestDisallowedPkg
+            activeFloatingBlockResumeWallMs = newestDisallowedTs
+        }
     }
 
     private fun isScreenInteractiveNow(): Boolean =
@@ -715,6 +881,12 @@ class FocusLockService : Service() {
         var latestResumedTime = 0L
         var latestPausedPkg: String? = null
         var latestPausedTime = 0L
+        var latestPausedOrStoppedTime = 0L
+        var latestWhitelistedPausedOrStoppedTime = 0L
+        var latestWhitelistedPausedPkg: String? = null
+        var latestOwnResumedTime = 0L
+        var latestAuthResumedTime = 0L
+        val activeLauncherKeys = LinkedHashMap<String, Triple<String, String?, Long>>()
 
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
@@ -736,8 +908,28 @@ class FocusLockService : Service() {
                 event.eventType == UsageEvents.Event.ACTIVITY_STOPPED
 
             if (isResume) {
-                if (isWhitelistAllowedPackage(pkg, whitelist)) {
+                if (pkg == packageName) {
+                    if (event.timeStamp >= latestOwnResumedTime) {
+                        latestOwnResumedTime = event.timeStamp
+                    }
+                    if (event.timeStamp >= latestAuthResumedTime) {
+                        latestAuthResumedTime = 0L
+                    }
+                } else if (isLauncherPackage(pkg)) {
+                    activeLauncherKeys[activityKey] = Triple(pkg, event.className, event.timeStamp)
+                } else if (isWhitelistAllowedPackage(pkg, whitelist, event.className)) {
                     activeWhitelistedKeys.add(activityKey)
+                    if (event.timeStamp >= latestAuthResumedTime) {
+                        latestAuthResumedTime = 0L
+                    }
+                } else if (isAppLockOrBiometricPrompt(pkg, event.className)) {
+                    if (event.timeStamp >= latestAuthResumedTime) {
+                        latestAuthResumedTime = event.timeStamp
+                    }
+                } else if (isAllowedPackage(pkg, event.className)) {
+                    if (event.timeStamp >= latestAuthResumedTime) {
+                        latestAuthResumedTime = 0L
+                    }
                 }
                 if (event.timeStamp >= latestResumedTime) {
                     latestResumedTime = event.timeStamp
@@ -745,16 +937,46 @@ class FocusLockService : Service() {
                     latestResumedClass = event.className
                 }
             } else if (isPause || isStop) {
-                activeWhitelistedKeys.remove(activityKey)
+                if (activeLauncherKeys.isNotEmpty() && isLauncherPackage(pkg)) {
+                    activeLauncherKeys.remove(activityKey)
+                } else {
+                    activeWhitelistedKeys.remove(activityKey)
+                }
                 if (isPause && event.timeStamp >= latestPausedTime) {
                     latestPausedTime = event.timeStamp
                     latestPausedPkg = pkg
                 }
+                if ((isPause || isStop) && event.timeStamp >= latestPausedOrStoppedTime) {
+                    latestPausedOrStoppedTime = event.timeStamp
+                }
+                if ((isPause || isStop) &&
+                    isWhitelistAllowedPackage(pkg, whitelist, event.className) &&
+                    event.timeStamp >= latestWhitelistedPausedOrStoppedTime
+                ) {
+                    latestWhitelistedPausedOrStoppedTime = event.timeStamp
+                    latestWhitelistedPausedPkg = pkg
+                }
+            }
+        }
+
+        if (latestOwnResumedTime > 0L) {
+            activeLauncherKeys.entries.removeAll { it.value.third <= latestOwnResumedTime }
+        }
+
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val inLaunchGrace = nowElapsed < activeAppLaunchGraceUntilMs()
+        val inDialerGrace = nowElapsed < activeDialerGraceUntilMs()
+
+        val newestLauncher = activeLauncherKeys.values.maxByOrNull { it.third }
+        if (newestLauncher != null) {
+            val leftAuthToLauncher = latestAuthResumedTime > 0L && newestLauncher.third >= latestAuthResumedTime
+            if (leftAuthToLauncher || (!inLaunchGrace && !inDialerGrace)) {
+                return ForegroundAppInfo(newestLauncher.first, newestLauncher.second)
             }
         }
 
         // Keep whitelisted app allowed while any of its activities stays resumed (handles internal A->B transitions)
-        if (latestResumedPkg != null && isWhitelistAllowedPackage(latestResumedPkg, whitelist) && activeWhitelistedKeys.isNotEmpty()) {
+        if (latestResumedPkg != null && isWhitelistAllowedPackage(latestResumedPkg, whitelist, latestResumedClass) && activeWhitelistedKeys.isNotEmpty()) {
             return ForegroundAppInfo(latestResumedPkg, latestResumedClass)
         }
 
@@ -765,12 +987,34 @@ class FocusLockService : Service() {
             latestPausedPkg != null &&
             isWhitelistAllowedPackage(latestPausedPkg, whitelist) &&
             (end - latestPausedTime) > 450L &&
-            SystemClock.elapsedRealtime() >= activeAppLaunchGraceUntilMs()
+            !inLaunchGrace
         ) {
             return ForegroundAppInfo(EXITED_ALLOWED_APP_SENTINEL, null)
         }
 
+        if (activeWhitelistedKeys.isEmpty() &&
+            activeLauncherKeys.isEmpty() &&
+            latestWhitelistedPausedOrStoppedTime >= latestResumedTime &&
+            latestWhitelistedPausedPkg != null &&
+            (end - latestWhitelistedPausedOrStoppedTime) > 500L &&
+            !inLaunchGrace &&
+            !inDialerGrace
+        ) {
+            return ForegroundAppInfo(EXITED_ALLOWED_APP_SENTINEL, null)
+        }
+
+        if (activeWhitelistedKeys.isEmpty() &&
+            activeLauncherKeys.isEmpty() &&
+            latestPausedOrStoppedTime >= latestResumedTime
+        ) {
+            lastKnownResumedInfo = null
+            return null
+        }
+
         if (latestResumedPkg != null) {
+            if (isLauncherPackage(latestResumedPkg) && (inLaunchGrace || inDialerGrace)) {
+                return null
+            }
             val info = ForegroundAppInfo(latestResumedPkg, latestResumedClass)
             lastKnownResumedInfo = info
             return info
@@ -779,13 +1023,21 @@ class FocusLockService : Service() {
     }
 
     private fun isLauncherPackage(pkg: String): Boolean {
-        val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        val homePkg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            packageManager.resolveActivity(homeIntent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
+        val now = SystemClock.elapsedRealtime()
+        val homePkg = if (cachedHomePkgUpdatedElapsedMs > 0L && now - cachedHomePkgUpdatedElapsedMs < 5_000L) {
+            cachedHomePkg
         } else {
-            @Suppress("DEPRECATION")
-            packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
-        }?.activityInfo?.packageName
+            val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.resolveActivity(homeIntent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+            }?.activityInfo?.packageName
+            cachedHomePkg = resolved
+            cachedHomePkgUpdatedElapsedMs = now
+            resolved
+        }
         return pkg == homePkg
     }
 
@@ -861,6 +1113,7 @@ class FocusLockService : Service() {
 
         return classMatchesAuth ||
             pkgLower.contains("applock") ||
+            pkgLower.contains("ntapplocker") ||
             pkgLower.contains("biometric")
     }
 
@@ -1007,7 +1260,16 @@ class FocusLockService : Service() {
                 }
             }.getOrNull().orEmpty()
             resolved.forEach { info ->
-                info.activityInfo?.packageName?.takeIf { it.isNotBlank() }?.let { result.add(it) }
+                val activityInfo = info.activityInfo ?: return@forEach
+                val pkg = activityInfo.packageName
+                val appFlags = activityInfo.applicationInfo?.flags ?: 0
+                val isSystemApp = (appFlags and (
+                    android.content.pm.ApplicationInfo.FLAG_SYSTEM or
+                        android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
+                    )) != 0
+                if (pkg.isNotBlank() && isSystemApp && pkg != "com.google.android.apps.photos") {
+                    result.add(pkg)
+                }
             }
         }
         return result
@@ -1113,6 +1375,7 @@ class FocusLockService : Service() {
             "com.oplus.securitypermission",
             "com.oneplus.applock",
             "com.nothing.applock",
+            "com.nothing.applocker",
             "com.nothing.securitycenter",
             "com.samsung.android.knox.containercore",
             "com.iqoo.secure",
@@ -1157,8 +1420,7 @@ class FocusLockService : Service() {
             "com.google.android.gms",
             "com.google.android.photopicker",
             "com.android.photopicker",
-            "com.android.providers.media",
-            "com.google.android.apps.photos"
+            "com.android.providers.media"
         )
 
         private val NEVER_ALLOW_PACKAGES = setOf(

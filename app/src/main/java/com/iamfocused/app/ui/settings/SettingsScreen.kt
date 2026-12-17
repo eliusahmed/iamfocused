@@ -1,10 +1,13 @@
 package com.iamfocused.app.ui.settings
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.RingtoneManager
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -40,14 +43,17 @@ import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Policy
 import androidx.compose.material.icons.rounded.Public
@@ -56,6 +62,7 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.StarRate
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -109,6 +116,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.iamfocused.app.BuildConfig
 import com.iamfocused.app.domain.model.AppLanguage
+import com.iamfocused.app.domain.model.LockScreenPreset
 import com.iamfocused.app.domain.model.StrictnessLevel
 import com.iamfocused.app.domain.model.ThemeMode
 import com.iamfocused.app.domain.model.UserSettings
@@ -163,6 +171,8 @@ fun SettingsScreen(
     onSetCustomPinnedQuote: (String) -> Unit,
     onSetShowLockScreenTodos: (Boolean) -> Unit,
     onSetLockScreenTimeout: (Int) -> Unit,
+    onSetLockScreenPreset: (LockScreenPreset) -> Unit,
+    onSetLockEndToneUri: (String?) -> Unit,
     onOpenWhitelist: () -> Unit,
     onOpenPermissions: () -> Unit,
     onExportBackup: (Uri, (Boolean) -> Unit) -> Unit,
@@ -274,6 +284,20 @@ fun SettingsScreen(
                     Toast.LENGTH_SHORT
                 ).show()
             }
+        }
+    }
+
+    val ringtonePickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val pickedUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                result.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                result.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+            }
+            onSetLockEndToneUri(pickedUri?.toString())
         }
     }
 
@@ -513,6 +537,7 @@ fun SettingsScreen(
                         val strictText = if (isBangla) settings.defaultStrictness.titleBn else settings.defaultStrictness.titleEn
                         val dndText = if (settings.autoDndQuickLock) bi(isBangla, "DND On", "DND চালু") else bi(isBangla, "DND Off", "DND বন্ধ")
                         val vibText = if (settings.lockEndVibrationEnabled) bi(isBangla, "Vibration On", "ভাইব্রেশন চালু") else bi(isBangla, "Vibration Off", "ভাইব্রেশন বন্ধ")
+                        val presetName = if (isBangla) settings.lockScreenPreset.titleBn else settings.lockScreenPreset.titleEn
                         val wallText = if (settings.hasCustomWallpaper) bi(isBangla, "Custom wallpaper", "কাস্টম ওয়ালপেপার") else bi(isBangla, "Default theme", "ডিফল্ট থিম")
                         val todoText = if (settings.showLockScreenTodos) bi(isBangla, "To-Do On", "টু-ডু চালু") else bi(isBangla, "To-Do Off", "টু-ডু বন্ধ")
                         val timeoutText = when (settings.lockScreenTimeoutSeconds) {
@@ -539,7 +564,7 @@ fun SettingsScreen(
                                 icon = Icons.Rounded.Wallpaper,
                                 tint = Color(0xFF2DD4BF),
                                 title = bi(isBangla, "Lock Screen Studio", "লক স্ক্রিন স্টুডিও"),
-                                subtitle = "$wallText • ${bi(isBangla, "Dim", "ডিম")} ${(settings.wallpaperDimAlpha * 100).toInt()}%$timeoutText • $todoText",
+                                subtitle = "$presetName • $wallText • ${bi(isBangla, "Dim", "ডিম")} ${(settings.wallpaperDimAlpha * 100).toInt()}%$timeoutText • $todoText",
                                 shape = expressiveRowShape(index = 1, count = 5),
                                 onClick = { currentTopic = SettingsTopic.LOCK_STUDIO }
                             )
@@ -687,6 +712,45 @@ fun SettingsScreen(
 
                                 HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
 
+                                val currentToneUri = remember(settings.lockEndToneUri) {
+                                    settings.lockEndToneUri?.takeIf { it.isNotBlank() }?.let {
+                                        runCatching { Uri.parse(it) }.getOrNull()
+                                    }
+                                }
+                                val currentToneTitle = remember(currentToneUri, isBangla) {
+                                    currentToneUri?.let { uri ->
+                                        runCatching { RingtoneManager.getRingtone(context, uri)?.getTitle(context) }
+                                            .getOrNull()
+                                            ?.takeIf { it.isNotBlank() }
+                                    } ?: bi(isBangla, "Default", "ডিফল্ট")
+                                }
+                                SettingsActionRow(
+                                    icon = Icons.Rounded.MusicNote,
+                                    title = bi(isBangla, "Completion Tone", "সেশন সমাপ্তি টোন"),
+                                    subtitle = currentToneTitle,
+                                    trailingText = bi(isBangla, "Choose", "বাছাই"),
+                                    onClick = {
+                                        val existingUri = currentToneUri
+                                            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                                        val pickerIntent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                                            putExtra(
+                                                RingtoneManager.EXTRA_RINGTONE_TYPE,
+                                                RingtoneManager.TYPE_NOTIFICATION or RingtoneManager.TYPE_ALARM
+                                            )
+                                            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                                            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                                            putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, existingUri)
+                                            putExtra(
+                                                RingtoneManager.EXTRA_RINGTONE_TITLE,
+                                                bi(isBangla, "Select Completion Tone", "সেশন সমাপ্তি টোন বাছাই")
+                                            )
+                                        }
+                                        ringtonePickerLauncher.launch(pickerIntent)
+                                    }
+                                )
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+
                                 SettingsSwitchRow(
                                     title = bi(isBangla, "Lock-End Vibration", "সেশন শেষে ভাইব্রেশন"),
                                     subtitle = bi(isBangla, "Vibrate briefly when a focus session finishes", "ফোকাস সেশন শেষে সংক্ষিপ্ত ভাইব্রেশন দেবে"),
@@ -777,6 +841,9 @@ fun SettingsScreen(
 
                     SettingsTopic.LOCK_STUDIO -> {
                         LockScreenStudioPreview(
+                            preset = settings.lockScreenPreset,
+                            examTitle = settings.examTitle,
+                            daysLeft = daysLeft,
                             hasCustomWallpaper = settings.hasCustomWallpaper,
                             wallpaperReloadKey = wallpaperReloadKey,
                             wallpaperDimAlpha = dimAlpha,
@@ -784,6 +851,81 @@ fun SettingsScreen(
                             showLockScreenTodos = settings.showLockScreenTodos,
                             isBangla = isBangla
                         )
+
+                        GlassCard(shape = RoundedCornerShape(20.dp), accentTint = Color(0xFF818CF8)) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = bi(isBangla, "Lock Screen Style", "লক স্ক্রিন স্টাইল"),
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                LockScreenPreset.entries.chunked(2).forEach { rowPresets ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        rowPresets.forEach { preset ->
+                                            val isSel = settings.lockScreenPreset == preset
+                                            val presetIcon = when (preset) {
+                                                LockScreenPreset.AMOLED_MINIMAL -> Icons.Rounded.BatterySaver
+                                                LockScreenPreset.ASPIRANT_MOTIVATION -> Icons.Rounded.Flag
+                                                LockScreenPreset.POMODORO_CYCLE -> Icons.Rounded.Timer
+                                                LockScreenPreset.AMBIENT_CLASSIC -> Icons.Rounded.AutoAwesome
+                                            }
+                                            Surface(
+                                                onClick = { onSetLockScreenPreset(preset) },
+                                                modifier = Modifier.weight(1f),
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = if (isSel) {
+                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                                },
+                                                border = BorderStroke(
+                                                    width = if (isSel) 1.5.dp else 1.dp,
+                                                    color = if (isSel) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                                    }
+                                                )
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Icon(
+                                                        imageVector = presetIcon,
+                                                        contentDescription = null,
+                                                        tint = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = if (isBangla) preset.titleBn else preset.titleEn,
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.SemiBold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = if (isBangla) preset.tagBn else preset.tagEn,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
 
                         GlassCard(shape = RoundedCornerShape(20.dp), accentTint = Color(0xFF2DD4BF)) {
                             Column(
@@ -1520,6 +1662,9 @@ private fun HubTopicRow(
 
 @Composable
 private fun LockScreenStudioPreview(
+    preset: LockScreenPreset,
+    examTitle: String,
+    daysLeft: Long,
     hasCustomWallpaper: Boolean,
     wallpaperReloadKey: Int,
     wallpaperDimAlpha: Float,
@@ -1530,8 +1675,8 @@ private fun LockScreenStudioPreview(
     val context = LocalContext.current
     var previewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
 
-    LaunchedEffect(hasCustomWallpaper, wallpaperReloadKey) {
-        previewBitmap = if (hasCustomWallpaper) {
+    LaunchedEffect(hasCustomWallpaper, wallpaperReloadKey, preset) {
+        previewBitmap = if (hasCustomWallpaper && preset != LockScreenPreset.AMOLED_MINIMAL) {
             withContext(Dispatchers.IO) {
                 val file = File(context.filesDir, "lock_wallpaper.jpg")
                 if (file.exists()) {
@@ -1547,36 +1692,38 @@ private fun LockScreenStudioPreview(
 
     Surface(
         shape = RoundedCornerShape(24.dp),
-        color = Color(0xFF0A0D10),
+        color = if (preset == LockScreenPreset.AMOLED_MINIMAL) Color.Black else Color(0xFF0A0D10),
         border = BorderStroke(1.dp, Color(0x38FFFFFF)),
         modifier = Modifier
             .fillMaxWidth()
             .height(210.dp)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            val bmp = previewBitmap
-            if (bmp != null) {
-                Image(
-                    bitmap = bmp,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = wallpaperDimAlpha.coerceIn(0.25f, 0.85f)))
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color(0xFF0A0D10), Color(0xFF0F1B26), Color(0xFF0A0D10))
+            if (preset != LockScreenPreset.AMOLED_MINIMAL) {
+                val bmp = previewBitmap
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = wallpaperDimAlpha.coerceIn(0.25f, 0.85f)))
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color(0xFF0A0D10), Color(0xFF0F1B26), Color(0xFF0A0D10))
+                                )
                             )
-                        )
-                )
+                    )
+                }
             }
 
             Column(
@@ -1586,10 +1733,19 @@ private fun LockScreenStudioPreview(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
+                val topBadgeText = when (preset) {
+                    LockScreenPreset.AMOLED_MINIMAL -> bi(isBangla, "Minimal AMOLED • Battery Saver", "মিনিমাল AMOLED • ব্যাটারি সেভার")
+                    LockScreenPreset.ASPIRANT_MOTIVATION -> "${examTitle.ifBlank { "Exam" }} • ${daysLeft}d left"
+                    LockScreenPreset.POMODORO_CYCLE -> bi(isBangla, "Focus Session 1 of 4", "ফোকাস সেশন ১/৪")
+                    LockScreenPreset.AMBIENT_CLASSIC -> bi(isBangla, "General Study", "সাধারণ পড়াশোনা")
+                }
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = Color(0x332DD4BF),
-                    border = BorderStroke(1.dp, Color(0x552DD4BF))
+                    color = if (preset == LockScreenPreset.AMOLED_MINIMAL) Color(0x14FFFFFF) else Color(0x332DD4BF),
+                    border = BorderStroke(
+                        1.dp,
+                        if (preset == LockScreenPreset.AMOLED_MINIMAL) Color(0x28FFFFFF) else Color(0x552DD4BF)
+                    )
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -1598,25 +1754,42 @@ private fun LockScreenStudioPreview(
                         Icon(
                             imageVector = Icons.Rounded.Lock,
                             contentDescription = null,
-                            tint = Color(0xFF99F6E4),
+                            tint = if (preset == LockScreenPreset.AMOLED_MINIMAL) Color(0xFF94A3B8) else Color(0xFF99F6E4),
                             modifier = Modifier.size(12.dp)
                         )
                         Spacer(Modifier.width(5.dp))
                         Text(
-                            text = bi(isBangla, "General Study", "সাধারণ পড়াশোনা"),
+                            text = topBadgeText,
                             color = Color.White,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                Text(
-                    text = "25:00",
-                    color = Color.White,
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = if (preset == LockScreenPreset.AMOLED_MINIMAL) "00:45:00" else "25:00",
+                        color = Color.White,
+                        fontSize = if (preset == LockScreenPreset.AMOLED_MINIMAL) 38.sp else 34.sp,
+                        fontWeight = if (preset == LockScreenPreset.AMOLED_MINIMAL) FontWeight.ExtraLight else FontWeight.Bold
+                    )
+                    if (preset == LockScreenPreset.AMOLED_MINIMAL) {
+                        Text(
+                            text = bi(isBangla, "Unlocks 05:30 PM", "আনলক ০৫:৩০ PM"),
+                            color = Color(0xFF64748B),
+                            fontSize = 10.sp
+                        )
+                    } else if (preset == LockScreenPreset.POMODORO_CYCLE) {
+                        Text(
+                            text = bi(isBangla, "Next phase: Short Break in 25m", "পরবর্তী: ২৫মি পর বিরতি"),
+                            color = Color(0xFF5EEAD4),
+                            fontSize = 10.sp
+                        )
+                    }
+                }
 
                 Text(
                     text = pinnedQuote.ifBlank {
@@ -1626,14 +1799,14 @@ private fun LockScreenStudioPreview(
                             "\"একটি মনোযোগী ঘণ্টাই বদলে দিতে পারে আজকের দিন।\""
                         )
                     },
-                    color = Color(0xFFE2E8F0),
+                    color = if (preset == LockScreenPreset.AMOLED_MINIMAL) Color(0xFF64748B) else Color(0xFFE2E8F0),
                     fontSize = 11.sp,
                     fontStyle = FontStyle.Italic,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
 
-                if (showLockScreenTodos) {
+                if (showLockScreenTodos && preset != LockScreenPreset.AMOLED_MINIMAL && preset != LockScreenPreset.POMODORO_CYCLE) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = Color.Black.copy(alpha = 0.45f),

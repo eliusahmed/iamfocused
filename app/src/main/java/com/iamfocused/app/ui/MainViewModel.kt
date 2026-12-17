@@ -17,6 +17,7 @@ import com.iamfocused.app.data.local.prefs.DeviceLockStateStore
 import com.iamfocused.app.data.repository.StatsSnapshot
 import com.iamfocused.app.domain.model.ActiveLockState
 import com.iamfocused.app.domain.model.AppLanguage
+import com.iamfocused.app.domain.model.LockScreenPreset
 import com.iamfocused.app.domain.model.PomodoroPhase
 import com.iamfocused.app.domain.model.PomodoroState
 import com.iamfocused.app.domain.model.StrictnessLevel
@@ -289,6 +290,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             repo.updateSettings { it.copy(lockScreenTimeoutSeconds = normalized) }
+        }
+    }
+
+    fun setLockScreenPreset(preset: LockScreenPreset) {
+        viewModelScope.launch {
+            repo.updateSettings { it.copy(lockScreenPreset = preset) }
+        }
+    }
+
+    fun setLockEndToneUri(uri: String?) {
+        viewModelScope.launch {
+            repo.updateSettings { it.copy(lockEndToneUri = uri?.takeIf { s -> s.isNotBlank() }) }
         }
     }
 

@@ -264,6 +264,8 @@ class MainActivity : ComponentActivity() {
                             onSetCustomPinnedQuote = viewModel::setCustomPinnedQuote,
                             onSetShowLockScreenTodos = viewModel::setShowLockScreenTodos,
                             onSetLockScreenTimeout = viewModel::setLockScreenTimeoutSeconds,
+                            onSetLockScreenPreset = viewModel::setLockScreenPreset,
+                            onSetLockEndToneUri = viewModel::setLockEndToneUri,
                             onOpenWhitelist = { showWhitelistSheet = true },
                             onOpenPermissions = { showPermissions = true },
                             onExportBackup = viewModel::exportBackupToUri,

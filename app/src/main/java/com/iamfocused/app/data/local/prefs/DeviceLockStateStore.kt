@@ -41,6 +41,7 @@ object DeviceLockStateStore {
     private const val KEY_STUDY_NOTES = "study_notes_checklist"
     private const val KEY_LOCK_END_SOUND = "lock_end_sound_enabled"
     private const val KEY_LOCK_END_VIBRATION = "lock_end_vibration_enabled"
+    private const val KEY_LOCK_END_TONE_URI = "lock_end_tone_uri"
     private const val KEY_SHOW_LOCK_TODOS = "show_lock_screen_todos"
     private const val KEY_LAST_COMPLETED_END_MS = "last_completed_session_end_ms"
     private const val KEY_END_ELAPSED_MS = "end_elapsed_ms"
@@ -234,6 +235,16 @@ object DeviceLockStateStore {
 
     fun isLockEndVibrationEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_LOCK_END_VIBRATION, true)
+
+    fun saveLockEndToneUri(context: Context, uri: String?) {
+        prefs(context).edit().apply {
+            val clean = uri?.takeIf { it.isNotBlank() }
+            if (clean != null) putString(KEY_LOCK_END_TONE_URI, clean) else remove(KEY_LOCK_END_TONE_URI)
+        }.commit()
+    }
+
+    fun getLockEndToneUri(context: Context): String? =
+        prefs(context).getString(KEY_LOCK_END_TONE_URI, null)?.takeIf { it.isNotBlank() }
 
     fun saveShowLockScreenTodos(context: Context, enabled: Boolean) {
         prefs(context).edit()

@@ -118,7 +118,9 @@ class FocusAntiTamperService : AccessibilityService() {
         val pkgLower = pkg.lowercase(Locale.US)
         return pkg == "com.samsung.android.biometrics.app.setting" ||
             pkg == "com.samsung.android.da.daagent" ||
+            pkg == "com.nothing.applocker" ||
             pkgLower.contains("applock") ||
+            pkgLower.contains("ntapplocker") ||
             pkgLower.contains("biometric")
     }
 

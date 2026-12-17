@@ -1,6 +1,7 @@
 package com.iamfocused.app.ui.lockscreen
 
 import androidx.core.content.ContextCompat
+import android.app.Activity
 import android.app.ActivityOptions
 import android.content.BroadcastReceiver
 import android.content.ComponentName
@@ -45,12 +46,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -79,6 +83,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -109,6 +114,7 @@ import com.iamfocused.app.MainActivity
 import com.iamfocused.app.data.local.prefs.DeviceLockStateStore
 import com.iamfocused.app.domain.model.ActiveLockState
 import com.iamfocused.app.domain.model.AppLanguage
+import com.iamfocused.app.domain.model.LockScreenPreset
 import com.iamfocused.app.domain.model.PomodoroPhase
 import com.iamfocused.app.domain.model.StrictnessLevel
 import com.iamfocused.app.domain.model.ThemeMode
@@ -116,6 +122,7 @@ import com.iamfocused.app.service.FocusLockService
 import com.iamfocused.app.ui.components.BRUTAL_QUOTES
 import com.iamfocused.app.ui.components.NotesBottomSheet
 import com.iamfocused.app.ui.components.bi
+import com.iamfocused.app.ui.components.formatDurationMinutes
 import com.iamfocused.app.ui.theme.FocusedTheme
 import com.iamfocused.app.util.AmbientSoundPlayer
 import com.iamfocused.app.util.AmbientSoundType
@@ -125,8 +132,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.random.Random
 
@@ -193,6 +202,9 @@ class LockOverlayActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (DeviceLockStateStore.readRemainingMs(this) > 0L) {
+            suppressTransitionAnimation()
+        }
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
@@ -270,6 +282,10 @@ ContextCompat.registerReceiver(
                     customPinnedQuote = settings.customPinnedQuote,
                     showLockScreenTodos = settings.showLockScreenTodos,
                     lockScreenTimeoutSeconds = settings.lockScreenTimeoutSeconds,
+                    lockScreenPreset = settings.lockScreenPreset,
+                    examTitle = settings.examTitle,
+                    examEpochDay = settings.examEpochDay,
+                    dailyGoalMinutes = settings.dailyGoalMinutes,
                     lastUserInteractionTick = lastUserInteractionTick,
                     isBangla = settings.language == AppLanguage.BANGLA,
                     soundPlayer = soundPlayer,
@@ -392,6 +408,9 @@ ContextCompat.registerReceiver(
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (isLockSessionActive || DeviceLockStateStore.readRemainingMs(this) > 0L) {
+            suppressTransitionAnimation()
+        }
         isActivityStarted = true
         isForegroundVisible = true
         allowExternalSwitchUntilElapsedMs = 0L
@@ -508,6 +527,15 @@ profiles.forEach { userHandle ->
             }
         }
         return result
+    }
+
+    private fun suppressTransitionAnimation() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(Activity.OVERRIDE_TRANSITION_OPEN, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
     }
 
     private fun buildBalActivityOptionsBundle(): Bundle? {
@@ -768,6 +796,10 @@ private fun LockScreenContent(
     customPinnedQuote: String,
     showLockScreenTodos: Boolean,
     lockScreenTimeoutSeconds: Int,
+    lockScreenPreset: LockScreenPreset,
+    examTitle: String,
+    examEpochDay: Long,
+    dailyGoalMinutes: Int,
     lastUserInteractionTick: Long,
     isBangla: Boolean,
     soundPlayer: AmbientSoundPlayer,
@@ -798,8 +830,8 @@ private fun LockScreenContent(
     }
     var wallpaperBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
 
-    LaunchedEffect(hasCustomWallpaper) {
-        wallpaperBitmap = if (hasCustomWallpaper) {
+    LaunchedEffect(hasCustomWallpaper, lockScreenPreset) {
+        wallpaperBitmap = if (hasCustomWallpaper && lockScreenPreset != LockScreenPreset.AMOLED_MINIMAL) {
             withContext(Dispatchers.IO) {
                 val file = File(lockContext.filesDir, "lock_wallpaper.jpg")
                 if (file.exists()) {
@@ -873,16 +905,6 @@ private fun LockScreenContent(
         onDispose { soundPlayer.stop() }
     }
 
-    val totalMs = (activeLock.endAtMs - activeLock.startedAtMs).coerceAtLeast(1L)
-    val remainingMs = (activeLock.endAtMs - nowMs).coerceAtLeast(0L)
-    val remainingRatio = (remainingMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
-
-    val totalSec = remainingMs / 1000L
-    val hrs = totalSec / 3600
-    val mins = (totalSec % 3600) / 60
-    val secs = totalSec % 60
-    val clockText = String.format(Locale.US, "%02d:%02d:%02d", hrs, mins, secs)
-
     val unlockTimeText = remember(activeLock.endAtMs, activeLock.startedAtMs) {
         if (activeLock.endAtMs <= 0L) "--:--"
         else {
@@ -895,99 +917,116 @@ private fun LockScreenContent(
     }
 
     val currentQuote = BRUTAL_QUOTES[quoteIndex.mod(BRUTAL_QUOTES.size)]
+    val displayedQuote = remember(customPinnedQuote, isBangla, currentQuote) {
+        when {
+            customPinnedQuote.isNotBlank() -> customPinnedQuote
+            isBangla -> currentQuote.bn
+            else -> currentQuote.en
+        }
+    }
 
-    val currentTimeFormatter = remember { DateTimeFormatter.ofPattern("hh:mm a") }
-    val currentDateFormatter = remember { DateTimeFormatter.ofPattern("EEE, dd MMM yyyy") }
-    val currentInstant = Instant.ofEpochMilli(nowMs).atZone(ZoneId.systemDefault())
-    val currentTimeText = currentInstant.format(currentTimeFormatter)
-    val currentDateText = currentInstant.format(currentDateFormatter)
+    val daysLeft = remember(examEpochDay) {
+        ChronoUnit.DAYS.between(
+            LocalDate.now(),
+            LocalDate.ofEpochDay(examEpochDay)
+        ).coerceAtLeast(0L)
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        val customBmp = wallpaperBitmap
-        if (customBmp != null) {
-            Image(
-                bitmap = customBmp,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+        if (lockScreenPreset == LockScreenPreset.AMOLED_MINIMAL) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = wallpaperDimAlpha.coerceIn(0.25f, 0.85f)))
+                    .background(Color.Black)
             )
         } else {
-            // Animated Aurora + Snow + Colorful Falling Leaves
-            AuroraSnowAndLeavesBackground()
+            val customBmp = wallpaperBitmap
+            if (customBmp != null) {
+                Image(
+                    bitmap = customBmp,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = wallpaperDimAlpha.coerceIn(0.25f, 0.85f)))
+                )
+            } else if (lockScreenPreset == LockScreenPreset.AMBIENT_CLASSIC) {
+                // Animated Aurora + Snow + Colorful Falling Leaves
+                AuroraSnowAndLeavesBackground()
+            } else if (lockScreenPreset == LockScreenPreset.ASPIRANT_MOTIVATION) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xFF060E12), Color(0xFF0B2228), Color(0xFF060E12))
+                            )
+                        )
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xFF070B10), Color(0xFF0F1824), Color(0xFF070B10))
+                            )
+                        )
+                )
+            }
         }
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 22.dp, vertical = 24.dp),
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 22.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Live Clock & Date + Subject Pill + Auto-Rotating Motivational Quote Card
+            val uncheckedItems = remember(notesList) {
+                notesList.mapIndexedNotNull { idx, item -> if (!item.isDone) idx to item else null }
+            }
+
+            // Shared Top Header visible identically across ALL 4 presets
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = Color(0x1EFFFFFF),
-                    border = BorderStroke(1.dp, Color(0x2EFFFFFF))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = currentTimeText,
-                            color = Color.White,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                        Text(
-                            text = "•",
-                            color = Color(0xFF5EEAD4)
-                        )
-                        Text(
-                            text = currentDateText,
-                            color = Color(0xFFCBD5E1),
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+                Spacer(Modifier.height(8.dp))
+
+                SharedLockTimeDatePill(
+                    nowMsProvider = { nowMs },
+                    isAmoledMinimal = lockScreenPreset == LockScreenPreset.AMOLED_MINIMAL
+                )
 
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .background(
-                            Brush.horizontalGradient(
-                                colors = listOf(Color(0xAA0F766E), Color(0xAA4338CA))
-                            )
+                            if (lockScreenPreset == LockScreenPreset.AMOLED_MINIMAL) {
+                                Brush.horizontalGradient(listOf(Color(0x22FFFFFF), Color(0x18FFFFFF)))
+                            } else {
+                                Brush.horizontalGradient(listOf(Color(0xAA0F766E), Color(0xAA4338CA)))
+                            }
                         )
-                        .padding(horizontal = 18.dp, vertical = 9.dp),
+                        .padding(horizontal = 16.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Lock,
                         contentDescription = null,
                         tint = Color(0xFF99F6E4),
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(7.dp))
                     Text(
                         text = if (isBangla) activeLock.subjectNameBn else activeLock.subjectNameEn,
                         color = Color.White,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1011,159 +1050,187 @@ private fun LockScreenContent(
                     }
                 }
 
-                if (pomodoroState.isPomodoroActive && pomodoroState.phase == PomodoroPhase.WORK) {
+                if (examTitle.isNotBlank() || examEpochDay > 0L) {
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = Color(0x332DD4BF),
-                        border = BorderStroke(1.dp, Color(0x662DD4BF))
+                        color = Color(0x1A2DD4BF),
+                        border = BorderStroke(1.dp, Color(0x382DD4BF))
                     ) {
                         Text(
                             text = bi(
                                 isBangla,
-                                "Pomodoro • Round ${pomodoroState.currentRound}/${pomodoroState.totalRounds}",
-                                "পোমোডোরো • রাউন্ড ${pomodoroState.currentRound}/${pomodoroState.totalRounds}"
+                                "${examTitle.ifBlank { "Target Exam" }} • ${daysLeft}d left",
+                                "${examTitle.ifBlank { "লক্ষ্য পরীক্ষা" }} • $daysLeft দিন বাকি"
                             ),
-                            color = Color(0xFF99F6E4),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFCCFBF1),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                         )
                     }
                 }
+            }
 
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = Color(0x22FFFFFF),
-                    border = BorderStroke(1.dp, Color(0x33FFFFFF)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .clickable(enabled = customPinnedQuote.isBlank()) {
-                            if (BRUTAL_QUOTES.size > 1) {
-                                var next = Random.nextInt(BRUTAL_QUOTES.size)
-                                if (next == quoteIndex) next = (quoteIndex + 1) % BRUTAL_QUOTES.size
-                                quoteIndex = next
-                            }
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = Color(0xFFFBBF24),
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        val displayedQuote = if (customPinnedQuote.isNotBlank()) {
-                            customPinnedQuote
-                        } else if (isBangla) {
-                            currentQuote.bn
-                        } else {
-                            currentQuote.en
-                        }
-                        AnimatedContent(
-                            targetState = displayedQuote,
-                            transitionSpec = {
-                                (fadeIn() + slideInVertically { it / 3 }) togetherWith
-                                    (fadeOut() + slideOutVertically { -it / 3 })
+            when (lockScreenPreset) {
+                LockScreenPreset.AMOLED_MINIMAL -> {
+                    AmoledMinimalCenter(
+                        startedAtMs = activeLock.startedAtMs,
+                        endAtMs = activeLock.endAtMs,
+                        nowMsProvider = { nowMs },
+                        unlockTimeText = unlockTimeText,
+                        displayedQuote = displayedQuote,
+                        isBangla = isBangla
+                    )
+                }
+
+                LockScreenPreset.ASPIRANT_MOTIVATION -> {
+                    AspirantMotivationCenter(
+                        startedAtMs = activeLock.startedAtMs,
+                        endAtMs = activeLock.endAtMs,
+                        nowMsProvider = { nowMs },
+                        unlockTimeText = unlockTimeText,
+                        displayedQuote = displayedQuote,
+                        dailyGoalMinutes = dailyGoalMinutes,
+                        isBangla = isBangla
+                    )
+                    if (showLockScreenTodos && uncheckedItems.isNotEmpty()) {
+                        LockScreenTodoCard(
+                            uncheckedItems = uncheckedItems,
+                            headerTitle = bi(isBangla, "STUDY MISSION", "স্টাডি মিশন"),
+                            isBangla = isBangla,
+                            onOpenSheet = {
+                                notesList = DeviceLockStateStore.getNotes(lockContext)
+                                showNotesSheet = true
                             },
-                            label = "lock_quote"
-                        ) { quoteText ->
+                            onToggleItem = { origIdx ->
+                                notesList = DeviceLockStateStore.toggleNote(lockContext, origIdx)
+                            }
+                        )
+                    }
+                }
+
+                LockScreenPreset.POMODORO_CYCLE -> {
+                    PomodoroCycleCenter(
+                        startedAtMs = activeLock.startedAtMs,
+                        endAtMs = activeLock.endAtMs,
+                        nowMsProvider = { nowMs },
+                        unlockTimeText = unlockTimeText,
+                        displayedQuote = displayedQuote,
+                        pomodoroState = pomodoroState,
+                        subjectLabel = if (isBangla) activeLock.subjectNameBn else activeLock.subjectNameEn,
+                        isBangla = isBangla
+                    )
+                }
+
+                LockScreenPreset.AMBIENT_CLASSIC -> {
+                    if (pomodoroState.isPomodoroActive && pomodoroState.phase == PomodoroPhase.WORK) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color(0x332DD4BF),
+                            border = BorderStroke(1.dp, Color(0x662DD4BF))
+                        ) {
                             Text(
-                                text = quoteText,
-                                color = Color(0xFFF1F5F9),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontStyle = FontStyle.Italic
+                                text = bi(
+                                    isBangla,
+                                    "Pomodoro • Round ${pomodoroState.currentRound}/${pomodoroState.totalRounds}",
+                                    "পোমোডোরো • রাউন্ড ${pomodoroState.currentRound}/${pomodoroState.totalRounds}"
+                                ),
+                                color = Color(0xFF99F6E4),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                             )
                         }
                     }
-                }
-            }
 
-            // Center Colorful Circular Countdown Ring
-            ColorfulCircularTimer(
-                clockText = clockText,
-                unlockTimeText = unlockTimeText,
-                remainingRatio = remainingRatio,
-                isLongHours = hrs >= 100,
-                isBangla = isBangla
-            )
-
-            // Optional Compact 3-Item To-Do Card
-            val uncheckedItems = remember(notesList) {
-                notesList.mapIndexedNotNull { idx, item -> if (!item.isDone) idx to item else null }
-            }
-            if (showLockScreenTodos && uncheckedItems.isNotEmpty()) {
-                val visibleTodos = uncheckedItems.take(3)
-                val extraCount = uncheckedItems.size - visibleTodos.size
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color.Black.copy(alpha = 0.45f),
-                    border = BorderStroke(1.dp, Color(0x28FFFFFF)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color(0x22FFFFFF),
+                        border = BorderStroke(1.dp, Color(0x33FFFFFF)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable(enabled = customPinnedQuote.isBlank()) {
+                                if (BRUTAL_QUOTES.size > 1) {
+                                    var next = Random.nextInt(BRUTAL_QUOTES.size)
+                                    if (next == quoteIndex) next = (quoteIndex + 1) % BRUTAL_QUOTES.size
+                                    quoteIndex = next
+                                }
+                            }
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = bi(isBangla, "Notes & To-Do", "নোট ও টু-ডু"),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color(0xFF5EEAD4),
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.clickable {
-                                    notesList = DeviceLockStateStore.getNotes(lockContext)
-                                    showNotesSheet = true
-                                }
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = Color(0xFFFBBF24),
+                                modifier = Modifier.size(18.dp)
                             )
-                            if (extraCount > 0) {
+                            Spacer(Modifier.width(10.dp))
+                            AnimatedContent(
+                                targetState = displayedQuote,
+                                transitionSpec = {
+                                    (fadeIn() + slideInVertically { it / 3 }) togetherWith
+                                        (fadeOut() + slideOutVertically { -it / 3 })
+                                },
+                                label = "lock_quote"
+                            ) { quoteText ->
                                 Text(
-                                    text = bi(isBangla, "+$extraCount more", "+${extraCount}টি আরও"),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFFCBD5E1),
-                                    modifier = Modifier.clickable {
-                                        notesList = DeviceLockStateStore.getNotes(lockContext)
-                                        showNotesSheet = true
-                                    }
-                                )
-                            }
-                        }
-                        visibleTodos.forEach { (origIdx, item) ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        notesList = DeviceLockStateStore.toggleNote(lockContext, origIdx)
-                                    }
-                                    .padding(vertical = 3.dp, horizontal = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.RadioButtonUnchecked,
-                                    contentDescription = null,
-                                    tint = Color(0xFF5EEAD4),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = item.text,
+                                    text = quoteText,
+                                    color = Color(0xFFF1F5F9),
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
+                                    fontStyle = FontStyle.Italic
                                 )
                             }
                         }
+                    }
+
+                    AmbientClassicTimerSlot(
+                        startedAtMs = activeLock.startedAtMs,
+                        endAtMs = activeLock.endAtMs,
+                        nowMsProvider = { nowMs },
+                        unlockTimeText = unlockTimeText,
+                        isBangla = isBangla
+                    )
+
+                    if (activeSoundType != AmbientSoundType.OFF) {
+                        val soundTag = if (isBangla) {
+                            "${activeSoundType.labelBn} • অফলাইন"
+                        } else {
+                            "${activeSoundType.labelEn} • Offline"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color(0x2410B981),
+                            border = BorderStroke(1.dp, Color(0x4410B981))
+                        ) {
+                            Text(
+                                text = soundTag,
+                                color = Color(0xFF99F6E4),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    if (showLockScreenTodos && uncheckedItems.isNotEmpty()) {
+                        LockScreenTodoCard(
+                            uncheckedItems = uncheckedItems,
+                            headerTitle = bi(isBangla, "Notes & To-Do", "নোট ও টু-ডু"),
+                            isBangla = isBangla,
+                            onOpenSheet = {
+                                notesList = DeviceLockStateStore.getNotes(lockContext)
+                                showNotesSheet = true
+                            },
+                            onToggleItem = { origIdx ->
+                                notesList = DeviceLockStateStore.toggleNote(lockContext, origIdx)
+                            }
+                        )
                     }
                 }
             }
@@ -1308,64 +1375,18 @@ private fun LockScreenContent(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-
-                        if (!isLockdown) {
-                            FilledTonalButton(
-                                onClick = { showEmergencyDialog = true },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(14.dp),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = Color(0x33FB7185),
-                                    contentColor = Color(0xFFFFE4E6)
-                                )
-                            ) {
-                                Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = bi(isBangla, "Call", "কল"),
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
                     }
                 }
 
-                TextButton(
-                    onClick = {
-                        val elapsedSinceStart = System.currentTimeMillis() - activeLock.startedAtMs
-                        when {
-                            activeLock.startedAtMs > 0L && elapsedSinceStart < 30_000L -> {
-                                showMistakeUndoDialog = true
-                            }
-                            activeLock.strictness == StrictnessLevel.LOCKDOWN ||
-                                activeLock.strictness == StrictnessLevel.STRICT -> {
-                                lockdownNotice = true
-                            }
-                            else -> {
-                                showExitChallenge = true
-                            }
-                        }
-                    }
-                ) {
-                    val elapsedSec = ((nowMs - activeLock.startedAtMs) / 1000L).coerceAtLeast(0L)
-                    val inGrace = activeLock.startedAtMs > 0L && elapsedSec < 30L
-                    Text(
-                        text = if (inGrace) {
-                            bi(
-                                isBangla,
-                                "Started by mistake? Cancel (${30 - elapsedSec}s)",
-                                "ভুলে শুরু? বাতিল করুন (${30 - elapsedSec}সে)"
-                            )
-                        } else {
-                            bi(isBangla, "Need to exit early?", "আগে বের হতে চান?")
-                        },
-                        color = if (inGrace) Color(0xFF5EEAD4) else Color(0xFF94A3B8),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
+                LockScreenExitPromptButton(
+                    startedAtMs = activeLock.startedAtMs,
+                    strictness = activeLock.strictness,
+                    nowMsProvider = { nowMs },
+                    isBangla = isBangla,
+                    onClickMistakeUndo = { showMistakeUndoDialog = true },
+                    onClickLockdownNotice = { lockdownNotice = true },
+                    onClickExitChallenge = { showExitChallenge = true }
+                )
             }
         }
     }
@@ -1520,8 +1541,9 @@ private fun LockScreenContent(
     }
 
     if (showExitChallenge) {
+        val (_, exitClockText) = formatLiveCountdown((activeLock.endAtMs - nowMs).coerceAtLeast(0L))
         StandardExitChallengeDialog(
-            remainingClockText = clockText,
+            remainingClockText = exitClockText,
             isBangla = isBangla,
             onUnlocked = {
                 showExitChallenge = false
@@ -1763,5 +1785,412 @@ private fun EmergencyCallDialog(
             }
         }
     )
+}
+
+@Composable
+private fun LockScreenTodoCard(
+    uncheckedItems: List<Pair<Int, com.iamfocused.app.data.local.prefs.StudyNoteItem>>,
+    headerTitle: String,
+    isBangla: Boolean,
+    onOpenSheet: () -> Unit,
+    onToggleItem: (Int) -> Unit
+) {
+    val visibleTodos = uncheckedItems.take(3)
+    val extraCount = uncheckedItems.size - visibleTodos.size
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Color.Black.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, Color(0x28FFFFFF)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = headerTitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color(0xFF5EEAD4),
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable(onClick = onOpenSheet)
+                )
+                if (extraCount > 0) {
+                    Text(
+                        text = bi(isBangla, "+$extraCount more", "+${extraCount}টি আরও"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFCBD5E1),
+                        modifier = Modifier.clickable(onClick = onOpenSheet)
+                    )
+                }
+            }
+            visibleTodos.forEach { (origIdx, item) ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onToggleItem(origIdx) }
+                        .padding(vertical = 3.dp, horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.RadioButtonUnchecked,
+                        contentDescription = null,
+                        tint = Color(0xFF5EEAD4),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = item.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatLiveCountdown(remainingMs: Long): Pair<Long, String> {
+    val totalSec = remainingMs / 1000L
+    val hrs = totalSec / 3600L
+    val mins = (totalSec % 3600L) / 60L
+    val secs = totalSec % 60L
+    val text = String.format(Locale.US, "%02d:%02d:%02d", hrs, mins, secs)
+    return hrs to text
+}
+
+@Composable
+private fun SharedLockTimeDatePill(
+    nowMsProvider: () -> Long,
+    isAmoledMinimal: Boolean
+) {
+    val nowMs = nowMsProvider()
+    val currentTimeFormatter = remember { DateTimeFormatter.ofPattern("hh:mm a") }
+    val currentDateFormatter = remember { DateTimeFormatter.ofPattern("EEE, dd MMM yyyy") }
+    val currentInstant = Instant.ofEpochMilli(nowMs).atZone(ZoneId.systemDefault())
+    val currentTimeText = currentInstant.format(currentTimeFormatter)
+    val currentDateText = currentInstant.format(currentDateFormatter)
+
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = if (isAmoledMinimal) Color(0x14FFFFFF) else Color(0x1EFFFFFF),
+        border = BorderStroke(1.dp, Color(0x2EFFFFFF))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = currentTimeText,
+                color = Color.White,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = "•",
+                color = Color(0xFF5EEAD4)
+            )
+            Text(
+                text = currentDateText,
+                color = Color(0xFFCBD5E1),
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun LockScreenExitPromptButton(
+    startedAtMs: Long,
+    strictness: StrictnessLevel,
+    nowMsProvider: () -> Long,
+    isBangla: Boolean,
+    onClickMistakeUndo: () -> Unit,
+    onClickLockdownNotice: () -> Unit,
+    onClickExitChallenge: () -> Unit
+) {
+    val nowMs = nowMsProvider()
+    val elapsedSec = ((nowMs - startedAtMs) / 1000L).coerceAtLeast(0L)
+    val inGrace = startedAtMs > 0L && elapsedSec < 30L
+    TextButton(
+        onClick = {
+            val elapsedSinceStart = System.currentTimeMillis() - startedAtMs
+            when {
+                startedAtMs > 0L && elapsedSinceStart < 30_000L -> onClickMistakeUndo()
+                strictness == StrictnessLevel.LOCKDOWN || strictness == StrictnessLevel.STRICT -> onClickLockdownNotice()
+                else -> onClickExitChallenge()
+            }
+        }
+    ) {
+        Text(
+            text = if (inGrace) {
+                bi(
+                    isBangla,
+                    "Started by mistake? Cancel (${30 - elapsedSec}s)",
+                    "ভুলে শুরু? বাতিল করুন (${30 - elapsedSec}সে)"
+                )
+            } else {
+                bi(isBangla, "Need to exit early?", "আগে বের হতে চান?")
+            },
+            color = if (inGrace) Color(0xFF5EEAD4) else Color(0xFF94A3B8),
+            style = MaterialTheme.typography.bodyMedium
+        )
+    }
+}
+
+@Composable
+private fun AmbientClassicTimerSlot(
+    startedAtMs: Long,
+    endAtMs: Long,
+    nowMsProvider: () -> Long,
+    unlockTimeText: String,
+    isBangla: Boolean
+) {
+    val totalMs = (endAtMs - startedAtMs).coerceAtLeast(1L)
+    val remainingMs = (endAtMs - nowMsProvider()).coerceAtLeast(0L)
+    val remainingRatio = (remainingMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+    val (hrs, clockText) = formatLiveCountdown(remainingMs)
+    ColorfulCircularTimer(
+        clockText = clockText,
+        unlockTimeText = unlockTimeText,
+        remainingRatio = remainingRatio,
+        isLongHours = hrs >= 100,
+        isBangla = isBangla
+    )
+}
+
+@Composable
+private fun AmoledMinimalCenter(
+    startedAtMs: Long,
+    endAtMs: Long,
+    nowMsProvider: () -> Long,
+    unlockTimeText: String,
+    displayedQuote: String,
+    isBangla: Boolean
+) {
+    val remainingMs = (endAtMs - nowMsProvider()).coerceAtLeast(0L)
+    val (hrs, clockText) = formatLiveCountdown(remainingMs)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = clockText,
+            color = Color.White,
+            fontSize = if (hrs >= 100) 46.sp else 54.sp,
+            fontWeight = FontWeight.ExtraLight,
+            letterSpacing = 1.5.sp
+        )
+        Text(
+            text = bi(isBangla, "Unlocks $unlockTimeText", "আনলক $unlockTimeText"),
+            color = Color(0xFF64748B),
+            style = MaterialTheme.typography.labelMedium
+        )
+        Text(
+            text = bi(isBangla, "AMOLED Saver • Minimal Power", "AMOLED সেভার • সর্বনিম্ন ব্যাটারি"),
+            color = Color(0xFF475569),
+            style = MaterialTheme.typography.labelSmall
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = displayedQuote,
+            color = Color(0xFF64748B),
+            style = MaterialTheme.typography.bodySmall,
+            fontStyle = FontStyle.Italic,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 12.dp)
+        )
+    }
+}
+
+@Composable
+private fun AspirantMotivationCenter(
+    startedAtMs: Long,
+    endAtMs: Long,
+    nowMsProvider: () -> Long,
+    unlockTimeText: String,
+    displayedQuote: String,
+    dailyGoalMinutes: Int,
+    isBangla: Boolean
+) {
+    val remainingMs = (endAtMs - nowMsProvider()).coerceAtLeast(0L)
+    val (hrs, clockText) = formatLiveCountdown(remainingMs)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = clockText,
+            color = Color.White,
+            fontSize = if (hrs >= 100) 40.sp else 48.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = bi(
+                isBangla,
+                "Unlocks $unlockTimeText • Goal: ${formatDurationMinutes(dailyGoalMinutes, false)}/day",
+                "আনলক $unlockTimeText • লক্ষ্য: ${formatDurationMinutes(dailyGoalMinutes, true)}/দিন"
+            ),
+            color = Color(0xFF94A3B8),
+            style = MaterialTheme.typography.labelMedium
+        )
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = Color(0x22FFFFFF),
+            border = BorderStroke(1.dp, Color(0x33FFFFFF)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = displayedQuote,
+                color = Color(0xFFF1F5F9),
+                style = MaterialTheme.typography.bodyLarge,
+                fontStyle = FontStyle.Italic,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PomodoroCycleCenter(
+    startedAtMs: Long,
+    endAtMs: Long,
+    nowMsProvider: () -> Long,
+    unlockTimeText: String,
+    displayedQuote: String,
+    pomodoroState: com.iamfocused.app.domain.model.PomodoroState,
+    subjectLabel: String,
+    isBangla: Boolean
+) {
+    val totalMs = (endAtMs - startedAtMs).coerceAtLeast(1L)
+    val remainingMs = (endAtMs - nowMsProvider()).coerceAtLeast(0L)
+    val remainingRatio = (remainingMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+    val (hrs, clockText) = formatLiveCountdown(remainingMs)
+    val isBreak = pomodoroState.isPomodoroActive && pomodoroState.phase == PomodoroPhase.BREAK
+    val phaseTitle = when {
+        isBreak -> bi(isBangla, "Short Break", "সংক্ষিপ্ত বিরতি")
+        pomodoroState.isPomodoroActive -> bi(
+            isBangla,
+            "Focus Sprint ${pomodoroState.currentRound} / ${pomodoroState.totalRounds}",
+            "ফোকাস স্প্রিন্ট ${pomodoroState.currentRound} / ${pomodoroState.totalRounds}"
+        )
+        else -> subjectLabel
+    }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = if (isBreak) Color(0x3338BDF8) else Color(0x33F59E0B),
+            border = BorderStroke(1.dp, if (isBreak) Color(0x6638BDF8) else Color(0x66F59E0B))
+        ) {
+            Text(
+                text = phaseTitle,
+                color = Color.White,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+            )
+        }
+
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(188.dp)
+        ) {
+            val arcBrush = Brush.sweepGradient(
+                if (isBreak) {
+                    listOf(Color(0xFF38BDF8), Color(0xFF2DD4BF), Color(0xFF38BDF8))
+                } else {
+                    listOf(Color(0xFFF59E0B), Color(0xFF2DD4BF), Color(0xFF10B981), Color(0xFFF59E0B))
+                }
+            )
+            androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
+                    width = 7.dp.toPx(),
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round
+                )
+                drawArc(
+                    color = Color(0x28FFFFFF),
+                    startAngle = -90f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    style = stroke
+                )
+                drawArc(
+                    brush = arcBrush,
+                    startAngle = -90f,
+                    sweepAngle = 360f * remainingRatio,
+                    useCenter = false,
+                    style = stroke
+                )
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = clockText,
+                    color = Color.White,
+                    fontSize = if (hrs >= 100) 30.sp else 36.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = unlockTimeText,
+                    color = Color(0xFF94A3B8),
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+        }
+
+        val nextPhaseText = if (pomodoroState.isPomodoroActive && !isBreak) {
+            val breakMins = (pomodoroState.breakDurationSec / 60L).coerceAtLeast(1L)
+            val remMins = (remainingMs / 60_000L).coerceAtLeast(1L)
+            bi(
+                isBangla,
+                "Next: ${breakMins}m Break in ${remMins}m",
+                "পরবর্তী: ${remMins}মি পর ${breakMins}মি বিরতি"
+            )
+        } else {
+            bi(isBangla, "Unlocks $unlockTimeText", "আনলক $unlockTimeText")
+        }
+        Text(
+            text = nextPhaseText,
+            color = Color(0xFFFDE68A),
+            style = MaterialTheme.typography.labelMedium
+        )
+
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0x18FFFFFF),
+            border = BorderStroke(1.dp, Color(0x26FFFFFF)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = displayedQuote,
+                color = Color(0xFFE2E8F0),
+                style = MaterialTheme.typography.bodySmall,
+                fontStyle = FontStyle.Italic,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            )
+        }
+    }
 }
 

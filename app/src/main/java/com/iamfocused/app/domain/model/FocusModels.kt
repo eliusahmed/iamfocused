@@ -35,6 +35,18 @@ enum class ThemeMode {
     DARK
 }
 
+enum class LockScreenPreset(
+    val titleEn: String,
+    val titleBn: String,
+    val tagEn: String,
+    val tagBn: String
+) {
+    AMOLED_MINIMAL("Minimal AMOLED", "মিনিমাল AMOLED", "Battery Saver", "ব্যাটারি সেভার"),
+    ASPIRANT_MOTIVATION("Aspirant", "অ্যাসপিরেন্ট", "Motivation", "মোটিভেশন"),
+    POMODORO_CYCLE("Pomodoro", "পোমোডোরো", "Cycle", "সাইকেল"),
+    AMBIENT_CLASSIC("Ambient", "অ্যাম্বিয়েন্ট", "Classic", "ক্লাসিক")
+}
+
 enum class AppLanguage(val code: String, val displayName: String) {
     ENGLISH("en", "English"),
     BANGLA("bn", "বাংলা")
@@ -88,7 +100,9 @@ data class UserSettings(
     val customPinnedQuote: String = "",
     val showLockScreenTodos: Boolean = true,
     val lastSeenVersionCode: Int = 0,
-    val lockScreenTimeoutSeconds: Int = 0
+    val lockScreenTimeoutSeconds: Int = 0,
+    val lockScreenPreset: LockScreenPreset = LockScreenPreset.AMBIENT_CLASSIC,
+    val lockEndToneUri: String? = null
 )
 
 data class InstalledAppInfo(

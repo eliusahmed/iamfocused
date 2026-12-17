@@ -10,6 +10,7 @@ import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.RingtoneManager
 import android.media.ToneGenerator
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -133,9 +134,13 @@ class SessionCompleteAlarmReceiver : BroadcastReceiver() {
 
             if (soundEnabled) {
                 val playedRingtone = runCatching {
-                    val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                    val savedToneUri = DeviceLockStateStore.getLockEndToneUri(appCtx)?.let {
+                        runCatching { Uri.parse(it) }.getOrNull()
+                    }
+                    val defaultUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
                         ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                    val ringtone = uri?.let { RingtoneManager.getRingtone(appCtx, it) }
+                    val ringtone = (savedToneUri?.let { RingtoneManager.getRingtone(appCtx, it) })
+                        ?: defaultUri?.let { RingtoneManager.getRingtone(appCtx, it) }
                     if (ringtone != null) {
                         ringtone.audioAttributes = AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_ALARM)

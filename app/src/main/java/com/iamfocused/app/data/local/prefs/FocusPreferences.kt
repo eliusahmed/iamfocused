@@ -13,6 +13,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.iamfocused.app.domain.model.ActiveLockState
 import com.iamfocused.app.domain.model.AppLanguage
+import com.iamfocused.app.domain.model.LockScreenPreset
 import com.iamfocused.app.domain.model.StrictnessLevel
 import com.iamfocused.app.domain.model.ThemeMode
 import com.iamfocused.app.domain.model.UserSettings
@@ -55,6 +56,8 @@ class FocusPreferences(private val context: Context) {
         val SHOW_LOCK_SCREEN_TODOS = booleanPreferencesKey("show_lock_screen_todos")
         val LAST_SEEN_VERSION_CODE = intPreferencesKey("last_seen_version_code")
         val LOCK_SCREEN_TIMEOUT_SECONDS = intPreferencesKey("lock_screen_timeout_seconds")
+        val LOCK_SCREEN_PRESET = stringPreferencesKey("lock_screen_preset")
+        val LOCK_END_TONE_URI = stringPreferencesKey("lock_end_tone_uri")
     }
 
     val activeLockFlow: Flow<ActiveLockState> = context.focusDataStore.data.map { prefs ->
@@ -92,7 +95,10 @@ class FocusPreferences(private val context: Context) {
             customPinnedQuote = prefs[Keys.CUSTOM_PINNED_QUOTE] ?: "",
             showLockScreenTodos = prefs[Keys.SHOW_LOCK_SCREEN_TODOS] ?: true,
             lastSeenVersionCode = prefs[Keys.LAST_SEEN_VERSION_CODE] ?: 0,
-            lockScreenTimeoutSeconds = prefs[Keys.LOCK_SCREEN_TIMEOUT_SECONDS] ?: 0
+            lockScreenTimeoutSeconds = prefs[Keys.LOCK_SCREEN_TIMEOUT_SECONDS] ?: 0,
+            lockScreenPreset = LockScreenPreset.entries.find { it.name == prefs[Keys.LOCK_SCREEN_PRESET] }
+                ?: LockScreenPreset.AMBIENT_CLASSIC,
+            lockEndToneUri = prefs[Keys.LOCK_END_TONE_URI]?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -155,6 +161,13 @@ class FocusPreferences(private val context: Context) {
             prefs[Keys.SHOW_LOCK_SCREEN_TODOS] = updated.showLockScreenTodos
             prefs[Keys.LAST_SEEN_VERSION_CODE] = updated.lastSeenVersionCode
             prefs[Keys.LOCK_SCREEN_TIMEOUT_SECONDS] = updated.lockScreenTimeoutSeconds
+            prefs[Keys.LOCK_SCREEN_PRESET] = updated.lockScreenPreset.name
+            val tone = updated.lockEndToneUri?.takeIf { it.isNotBlank() }
+            if (tone != null) {
+                prefs[Keys.LOCK_END_TONE_URI] = tone
+            } else {
+                prefs.remove(Keys.LOCK_END_TONE_URI)
+            }
         }
         DeviceLockStateStore.saveWhitelist(context, updated.whitelistedPackages)
         DeviceLockStateStore.saveLockEndAlertPrefs(
@@ -162,6 +175,7 @@ class FocusPreferences(private val context: Context) {
             soundEnabled = updated.lockEndSoundEnabled,
             vibrationEnabled = updated.lockEndVibrationEnabled
         )
+        DeviceLockStateStore.saveLockEndToneUri(context, updated.lockEndToneUri)
         DeviceLockStateStore.saveShowLockScreenTodos(context, updated.showLockScreenTodos)
     }
 
@@ -192,6 +206,37 @@ class FocusPreferences(private val context: Context) {
         context.focusDataStore.edit { prefs ->
             prefs[Keys.LOCK_SCREEN_TIMEOUT_SECONDS] = normalized
         }
+    }
+
+    val lockScreenPresetFlow: Flow<LockScreenPreset> = context.focusDataStore.data.map { prefs ->
+        LockScreenPreset.entries.find { it.name == prefs[Keys.LOCK_SCREEN_PRESET] }
+            ?: LockScreenPreset.AMBIENT_CLASSIC
+    }
+
+    suspend fun getLockScreenPreset(): LockScreenPreset = lockScreenPresetFlow.first()
+
+    suspend fun setLockScreenPreset(preset: LockScreenPreset) {
+        context.focusDataStore.edit { prefs ->
+            prefs[Keys.LOCK_SCREEN_PRESET] = preset.name
+        }
+    }
+
+    val lockEndToneUriFlow: Flow<String?> = context.focusDataStore.data.map { prefs ->
+        prefs[Keys.LOCK_END_TONE_URI]?.takeIf { it.isNotBlank() }
+    }
+
+    suspend fun getLockEndToneUri(): String? = lockEndToneUriFlow.first()
+
+    suspend fun setLockEndToneUri(uri: String?) {
+        val clean = uri?.takeIf { it.isNotBlank() }
+        context.focusDataStore.edit { prefs ->
+            if (clean != null) {
+                prefs[Keys.LOCK_END_TONE_URI] = clean
+            } else {
+                prefs.remove(Keys.LOCK_END_TONE_URI)
+            }
+        }
+        DeviceLockStateStore.saveLockEndToneUri(context, clean)
     }
 
     suspend fun hasSeededDefaultSubjects(): Boolean =
